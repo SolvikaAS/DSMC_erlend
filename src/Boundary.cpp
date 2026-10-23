@@ -6,6 +6,7 @@
 
 #include "SimulationState.h"
 #include "RNG.h"
+#include "Collision.h"
 
 // Select the box wall interaction here and rebuild after changing it.
 WallModel WallInteraction = WallModel::CLL;
@@ -83,6 +84,7 @@ void GenerateNewParticles (double X1, double Y1, double X2, double Y2,double Nga
 	for (int i =NP; i<NP+Nnew;i++){
 		v2rand_uniform_rect(P[i].X[0],P[i].X[1],X1,X2,Y1,Y2);
 		vrand_MB (P[i].V,MoleculeMass,Ugas,Tgas);
+		P[i].ERot = SampleRotationalEnergy(Tgas);
 		if (MoveFlag ==1){
 			P[i].X[0] += Dt*P[i].V[0];
 			P[i].X[1] += Dt*P[i].V[1];
@@ -315,6 +317,7 @@ void MoveParticles()
                               CLLNormalAccommodation, CLLTangentialAccommodation);
                 break;
         }
+        RelaxRotationAtWall(P[i], Tw, WallInteraction == WallModel::Specular);
         DragImpulseTotal += Weight * MoleculeMass * (vxIn - P[i].V[0]);
         ++DragCollisionCount;
 

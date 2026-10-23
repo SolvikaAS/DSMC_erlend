@@ -7,20 +7,23 @@
 
 void CreateMPIParticleType()
 {
-    int blockLengths[2] =
+    int blockLengths[3] =
     {
         DIM,   // X
-        3      // V
+        3,     // V
+        1      // ERot
     };
 
-    MPI_Aint displacements[2] =
+    MPI_Aint displacements[3] =
     {
         offsetof(PCL, X),
-        offsetof(PCL, V)
+        offsetof(PCL, V),
+        offsetof(PCL, ERot)
     };
 
-    MPI_Datatype types[2] =
+    MPI_Datatype types[3] =
     {
+        MPI_DOUBLE,
         MPI_DOUBLE,
         MPI_DOUBLE
     };
@@ -28,7 +31,7 @@ void CreateMPIParticleType()
     MPI_Datatype RawType;
 
     MPI_Type_create_struct(
-        2,
+        3,
         blockLengths,
         displacements,
         types,
@@ -251,7 +254,7 @@ int OwnerRankFromGlobalCell(int globalK)
 
 void CreateMPICellType()
 {
-    const int count = 5;
+    const int count = 6;
 
     int blockLengths[count] =
     {
@@ -259,7 +262,8 @@ void CreateMPICellType()
         3,  // CountV
         9,  // CountVV
         3,  // CountV2V
-        1   // CountNC
+        1,  // CountNC
+        1   // CountERot
     };
 
     MPI_Aint displacements[count] =
@@ -268,11 +272,13 @@ void CreateMPICellType()
         offsetof(CELL, CountV),
         offsetof(CELL, CountVV),
         offsetof(CELL, CountV2V),
-        offsetof(CELL, CountNC)
+        offsetof(CELL, CountNC),
+        offsetof(CELL, CountERot)
     };
 
     MPI_Datatype types[count] =
     {
+        MPI_DOUBLE,
         MPI_DOUBLE,
         MPI_DOUBLE,
         MPI_DOUBLE,

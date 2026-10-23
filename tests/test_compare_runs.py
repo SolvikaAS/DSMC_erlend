@@ -54,6 +54,14 @@ class ComparisonTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "No sampled gas cells"):
             extract_profile(self.run, "x", 0)
 
+    def test_rotational_settings_must_match(self):
+        molecular = copy.deepcopy(self.run)
+        molecular["metadata"]["rotation"] = {
+            "degrees_of_freedom": 2, "pair_collision_number": 5, "wall_accommodation": 1,
+        }
+        with self.assertRaisesRegex(ValueError, "rotation"):
+            check_settings(self.run, molecular)
+
     def test_cll_case_can_be_compared_and_labelled(self):
         cll = copy.deepcopy(self.run)
         cll["metadata"]["wall_model"] = "cll"

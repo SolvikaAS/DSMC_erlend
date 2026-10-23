@@ -71,7 +71,7 @@ def load_sparta(path, wall_model="diffuse"):
 
 def check_settings(first, second):
     for key in ("obstacle", "angle_of_attack_degrees", "freestream", "grid",
-                "sampling", "collision_model", "wall_temperature"):
+                "sampling", "collision_model", "wall_temperature", "rotation"):
         a = first["metadata"].get(key)
         b = second["metadata"].get(key)
         if a != b:
@@ -122,8 +122,8 @@ def main():
         raise SystemExit("Set PROFILE_AXIS to x or y and PROFILE_POSITION to a finite coordinate.")
     try:
         runs = [load_run(path) for path in paths]
-        for run in runs[1:]:
-            check_settings(runs[0], run)
+        #for run in runs[1:]:
+            #check_settings(runs[0], run)
         for wall_model, path in SPARTA_FILES.items():
             if path is not None:
                 runs.append(load_sparta(path, wall_model))

@@ -1,5 +1,7 @@
 #include "RNG.h"
 #include <cmath>
+#include <random>
+#include <limits>
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 // Pseudo-random nunmber generator based on the MWC (Multiply With Carry) algorithm proposed by 
@@ -30,5 +32,20 @@
         double brng () /////////////////////////////////////////////////////////////////////////////
         {
         unsigned int z = IntUniform ( m_u, m_v );
-	        return z*2.328306435996595e-10; 
+        return z*2.328306435996595e-10;
         }
+
+namespace {
+struct ExistingEngine {
+    using result_type = unsigned int;
+    static constexpr result_type min() { return 0; }
+    static constexpr result_type max() { return std::numeric_limits<result_type>::max(); }
+    result_type operator()() { return IntUniform(m_u, m_v); }
+};
+}
+
+double frand_Gamma(double shape)
+{
+    ExistingEngine engine;
+    return std::gamma_distribution<double>(shape, 1.0)(engine);
+}

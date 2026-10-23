@@ -3,6 +3,8 @@
 #include <cstring>
 #include <cmath>
 #include <cfloat>
+#include <stdexcept>
+#include "Collision.h"
 
 #include "SimulationState.h"
 #include "Boundary.h"
@@ -14,7 +16,7 @@ int FirstSamplingStep = 10000;
 int SamplingPeriod = 1;
 int PrintPeriod = 10000;
 double NPCFree = 10;
-double MolarMass = 0.040;
+double MolarMass = 0.0280134; // N2 [kg/mol]
 double MaFree = 4;
 double NFree = 1e17;
 double TFree = 200;
@@ -26,8 +28,9 @@ double CrRef;
 double MFTFree;
 double MFPFree;
 double KnFree;
+// Nitrogen VHS parameters at the reference temperature.
 double DRef = 4.17e-10;
-double ViscosityIndex = 0.81;
+double ViscosityIndex = 0.74;
 double Tref = 273.0;
 double DragForce = 0;
 double DragForceSum = 0;
@@ -208,6 +211,12 @@ const   double gamma = 0.577215664901532860606512090; // Euler's gamma constant
 } // namespace
 
 void Setup(){
+    try { ValidateRotationalParameters(); }
+    catch (const std::invalid_argument &error) {
+        if (MPIRank == 0) std::cerr << "ERROR: " << error.what() << '\n';
+        MPI_Abort(MPI_COMM_WORLD, 41);
+        return;
+    }
     if (WallInteraction == WallModel::CLL
         && (!std::isfinite(CLLNormalAccommodation) || CLLNormalAccommodation < 0.0
             || CLLNormalAccommodation > 1.0 || !std::isfinite(CLLTangentialAccommodation)
@@ -220,7 +229,8 @@ void Setup(){
     }
 	MoleculeMass =MolarMass/AVOGADRO_CONSTANT;
 	PFree= NFree*(BOLTZMANN_CONSTANT*TFree);
-	UFree = MaFree*sqrt((5.0/3.0)*BOLTZMANN_CONSTANT*TFree/MoleculeMass);
+    const double heatCapacityRatio = (5.0 + RotationalDOF) / (3.0 + RotationalDOF);
+	UFree = MaFree*sqrt(heatCapacityRatio*BOLTZMANN_CONSTANT*TFree/MoleculeMass);
 	UxFree =UFree*cos(M_PI*AttackAngle/180.0);
 	UyFree =-UFree*sin(M_PI*AttackAngle/180.0);
 	SetupGeometry();
@@ -272,6 +282,9 @@ if (MPIRank == 0)
     std::cout << "-----------------------------\n";
     std::cout << "Box size    = " << BoxWidth << " x " << BoxHeight << " m\n";
     std::cout << "Wall model  = " << WallModelName() << '\n';
+    std::cout << "Rotation DOF = " << RotationalDOF << '\n';
+    if (RotationalDOF > 0)
+        std::cout << "LB pair Z   = " << RotationalCollisionNumber << '\n';
     if (WallInteraction == WallModel::CLL)
         std::cout << "CLL normal  = " << CLLNormalAccommodation << '\n'
                   << "CLL tangent = " << CLLTangentialAccommodation << '\n';

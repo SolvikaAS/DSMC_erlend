@@ -1,6 +1,6 @@
 from plot_cli import parse_args, finish_figure, read_run_metadata
 
-args = parse_args("Plot DSMC density, temperature, pressure, and velocity fields.")
+args = parse_args("Plot DSMC density, translational/rotational temperature, pressure, and velocity fields.")
 
 import numpy as np
 import matplotlib.pyplot as plt
@@ -56,6 +56,18 @@ Tx = data[:, 5]
 Ty = data[:, 6]
 T  = data[:, 7]
 
+Trot = None
+if metadata.get("rotation", {}).get("degrees_of_freedom", 0) in (2, 3):
+    rotation_file = filename.with_name("DSMC2D_Rotation.plt")
+    if not rotation_file.is_file():
+        raise ValueError(f"Missing {rotation_file}; rotational output is required for this run.")
+    rotation = np.loadtxt(rotation_file, skiprows=2, ndmin=2)
+    if rotation.shape != (len(data), 4):
+        raise ValueError("Unexpected rotational output dimensions.")
+    if not np.array_equal(data[:, :2], rotation[:, :2]):
+        raise ValueError("Field and rotational output coordinates do not match.")
+    Trot = np.where((N > 0) & np.isfinite(rotation[:, 2]), rotation[:, 2], np.nan)
+
 print(f"Number of points: {len(X)}")
 
 
@@ -82,6 +94,8 @@ Uy = Uy[valid]
 Tx = Tx[valid]
 Ty = Ty[valid]
 T  = T[valid]
+if Trot is not None:
+    Trot = Trot[valid]
 
 
 # ============================================================
@@ -136,6 +150,7 @@ Txgrid = make_grid(Tx)
 Tygrid = make_grid(Ty)
 
 Tgrid  = make_grid(T)
+Trot_grid = make_grid(Trot) if Trot is not None else None
 
 
 # ============================================================
@@ -213,6 +228,11 @@ print(
     f"T: {np.min(T_valid):.3f} - "
     f"{np.max(T_valid):.3f} K"
 )
+if Trot_grid is not None:
+    Trot_valid = outside_body_values(Trot_grid)
+    if not Trot_valid.size:
+        raise ValueError("No sampled gas cells with finite rotational temperature.")
+    print(f"Trot: {Trot_valid.min():.3f} - {Trot_valid.max():.3f} K")
 
 print(
     f"U: {np.min(U_valid):.3f} - "
@@ -303,6 +323,11 @@ def field_plot(
         finite,
         percentiles[1]
     )
+
+    if vmin == vmax:
+        padding = max(abs(vmin) * 0.01, 1e-12)
+        vmin -= padding
+        vmax += padding
 
     levels = np.linspace(
         vmin,
@@ -397,6 +422,19 @@ field_plot(
     "Temperature [K]",
     cmap="inferno"
 )
+
+
+# ============================================================
+# Rotational temperature
+# ============================================================
+
+if Trot_grid is not None:
+    field_plot(
+        Trot_grid,
+        "DSMC Rotational Temperature",
+        "Rotational temperature [K]",
+        cmap="inferno"
+    )
 
 
 # ============================================================

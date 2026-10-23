@@ -8,6 +8,7 @@
 
 #include "SimulationState.h"
 #include "Boundary.h"
+#include "Collision.h"
 
 #define sqr3( V ) ( V[0] * V[0] + V[1] * V[1] + V[2] * V[2] )
 
@@ -20,6 +21,7 @@ void Sampling () ///////////////////////////////////////////////////////////////
                         for ( int l = 0; l < LocalNY; l++ )
                                 for ( int i = 0; i < NPC[k][l]; i++ ) {
                                         C[k][l].CountNP += 1.0;
+                                        C[k][l].CountERot += P[IPC[k][l][i]].ERot;
                                         double V2 = sqr3 ( P[IPC[k][l][i]].V );
                                         for ( int m = 0; m < 3; m++ ) {
                                                 C[k][l].CountV[m] += P[IPC[k][l][i]].V[m];
@@ -228,6 +230,35 @@ void Printing(
         return;
     }
 
+    // Separate diagnostic preserves the existing eight-column field format.
+    std::ofstream rotation(outputDirectory / "DSMC2D_Rotation.plt");
+    rotation << std::scientific << std::setprecision(10)
+             << "VARIABLES = \"X\" \"Y\" \"Trot\" \"Ttotal\"\n"
+             << "ZONE I=" << NX << " J=" << NY << '\n';
+    for (int k = 0; k < NX; ++k)
+        for (int l = 0; l < NY; ++l) {
+            const CELL &cell = GlobalField[k * NY + l];
+            double trot = 0.0, ttrans = 0.0;
+            if (cell.CountNP > 0.0) {
+                if (RotationalDOF > 0)
+                    trot = 2.0 * cell.CountERot
+                           / (RotationalDOF * BOLTZMANN_CONSTANT * cell.CountNP);
+                for (int m = 0; m < 3; ++m) {
+                    const double u = cell.CountV[m] / cell.CountNP;
+                    ttrans += MoleculeMass * (cell.CountVV[m][m] / cell.CountNP - u*u)
+                              / (3.0 * BOLTZMANN_CONSTANT);
+                }
+            }
+            rotation << X1 + (k + 0.5)*DX << ' ' << Y1 + (l + 0.5)*DY << ' '
+                     << trot << ' ' << (3.0*ttrans + RotationalDOF*trot)/(3.0+RotationalDOF)
+                     << '\n';
+        }
+    rotation.close();
+    if (!rotation) {
+        std::cerr << "ERROR: Could not write rotational field\n";
+        return;
+    }
+
     // Keep the plotting geometry with the field rather than duplicating it
     // in Python settings. The field's two-line header remains unchanged.
     const auto metadataFile = outputDirectory / "DSMC2D_Field.json";
@@ -250,6 +281,9 @@ void Printing(
              << "  \"collision_model\": {\"reference_diameter\": " << DRef
              << ", \"viscosity_index\": " << ViscosityIndex
              << ", \"reference_temperature\": " << Tref << "},\n"
+             << "  \"rotation\": {\"degrees_of_freedom\": " << RotationalDOF
+             << ", \"pair_collision_number\": " << RotationalCollisionNumber
+             << ", \"wall_accommodation\": " << RotationalWallAccommodation << "},\n"
              << "  \"wall_temperature\": " << Tw;
     if (WallInteraction == WallModel::CLL)
         metadata << ",\n  \"cll_accommodation\": {\"normal\": " << CLLNormalAccommodation

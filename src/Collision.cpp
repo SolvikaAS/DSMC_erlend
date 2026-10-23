@@ -1,8 +1,65 @@
 #include "Collision.h"
 #include <cmath>
+#include <stdexcept>
 
 #include "SimulationState.h"
 #include "RNG.h"
+
+int RotationalDOF = 2; // N2: linear diatomic molecule
+double RotationalCollisionNumber = 5.0;
+double RotationalWallAccommodation = 1.0;
+
+void ValidateRotationalParameters()
+{
+    if (RotationalDOF != 0 && RotationalDOF != 2 && RotationalDOF != 3)
+        throw std::invalid_argument("RotationalDOF must be 0, 2, or 3");
+    if (!std::isfinite(RotationalCollisionNumber) || RotationalCollisionNumber < 1.0)
+        throw std::invalid_argument("RotationalCollisionNumber must be finite and >= 1");
+    if (!std::isfinite(RotationalWallAccommodation) || RotationalWallAccommodation < 0.0
+        || RotationalWallAccommodation > 1.0)
+        throw std::invalid_argument("RotationalWallAccommodation must be in [0, 1]");
+    if (RotationalDOF > 0 && (!std::isfinite(ViscosityIndex)
+        || ViscosityIndex < 0.5 || ViscosityIndex > 1.0))
+        throw std::invalid_argument("Rotational VHS model requires ViscosityIndex in [0.5, 1]");
+}
+
+double SampleRotationalEnergy(double temperature)
+{
+    if (RotationalDOF == 0 || temperature == 0.0) return 0.0;
+    return BOLTZMANN_CONSTANT * temperature * frand_Gamma(0.5 * RotationalDOF);
+}
+
+void RelaxRotationAtWall(PCL &particle, double temperature, bool specular)
+{
+    if (RotationalDOF == 0 || specular || RotationalWallAccommodation == 0.0) return;
+    if (RotationalWallAccommodation == 1.0 || brng() < RotationalWallAccommodation)
+        particle.ERot = SampleRotationalEnergy(temperature);
+}
+
+void LarsenBorgnakkeCollision(PCL &first, PCL &second, double relativeSpeed)
+{
+    if (RotationalDOF > 0 && (RotationalCollisionNumber == 1.0
+        || brng() < 1.0 / RotationalCollisionNumber))
+    {
+        // Equal-mass relative kinetic energy: (1/2)*(m/2)*g^2.
+        const double pool = 0.25 * MoleculeMass * relativeSpeed * relativeSpeed
+                            + first.ERot + second.ERot;
+        // Collision-weighted VHS translational shape, using the viscosity
+        // exponent (Omega elsewhere is 2*ViscosityIndex-1).
+        const double translation = frand_Gamma(2.5 - ViscosityIndex);
+        const double rotation1 = frand_Gamma(0.5 * RotationalDOF);
+        const double rotation2 = frand_Gamma(0.5 * RotationalDOF);
+        const double total = translation + rotation1 + rotation2;
+        // Dirichlet partition of the shared energy pool. Use a remainder to
+        // preserve energy without subtracting nearly equal kinetic energies.
+        const double translationalEnergy = pool * translation / total;
+        const double rotationalEnergy = pool - translationalEnergy;
+        first.ERot = rotationalEnergy * rotation1 / (rotation1 + rotation2);
+        second.ERot = rotationalEnergy - first.ERot;
+        relativeSpeed = std::sqrt(4.0 * translationalEnergy / MoleculeMass);
+    }
+    ElasticCollision(first.V, second.V, relativeSpeed);
+}
 
 void ElasticCollision ( double *V1, double *V2, double Cr){
 	double N[3];
@@ -34,9 +91,10 @@ int BinaryCollisionsInCell (double CellVolume,int NPC,int *IPC){
 		j = IPC[j];
 		double VCr[3] = {P[j].V[0]-P[i].V[0],P[j].V[1]-P[i].V[1],P[j].V[2]-P[i].V[2]};
 		double Cr = sqrt(VCr[0]*VCr[0]+VCr[1]*VCr[1]+VCr[2]*VCr[2]);
+		if (Cr == 0.0) continue; // Avoid the VHS cross-section singularity.
 		double Sigma = SigmaRef*pow(CrRef/Cr, Omega);
 		if ( brng()<Sigma*Cr/SCMax){
-			ElasticCollision (P[i].V,P[j].V,Cr);
+			LarsenBorgnakkeCollision(P[i], P[j], Cr);
 			NC++;
 		}
 	}

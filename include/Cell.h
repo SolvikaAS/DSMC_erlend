@@ -7,4 +7,5 @@ typedef struct cell {
     double CountVV[3][3];    // Velocity tensor sum
     double CountV2V[3];      // Squared speed times velocity sum
     double CountNC;          // Collision count
+    double CountERot;        // Rotational energy sum [J]
 } CELL;
