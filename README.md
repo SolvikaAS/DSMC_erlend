@@ -115,7 +115,8 @@ parameters currently require editing the source.
 | `X1`, `X2`, `Y1`, `Y2` | `-20`, `20`, `-20`, `20` m | Domain bounds |
 | `DZ` | `0.1` m | Thickness used to calculate cell volume |
 | `NPCFree` | `10` | Target freestream simulation particles per cell |
-| `MaFree`, `NFree`, `TFree` | `4`, `1e17` m⁻³, `200` K | Freestream Mach number, number density, and temperature |
+| `MaFree`, `NFree`, `TFree` | `4`, `1e17` m⁻³, `3000` K | Freestream Mach number, number density, and temperature |
+| `HeatCapacityRatio` | `1.4` | Gamma used for the Mach-to-speed conversion |
 | `BoxX`, `BoxY` | `0`, `0` m | Box centre |
 | `BoxWidth`, `BoxHeight` | `4`, `4` m | Box dimensions along x and y |
 | `AttackAngle` | `0` degrees | Default flow angle, overridden by `--angle-of-attack` |
@@ -142,9 +143,11 @@ double RotationalWallAccommodation = 1.0;    // Probability in [0, 1]
 
 Use gas-appropriate `MolarMass`, `DRef`, `ViscosityIndex`, and `Tref` in
 `src/Initialization.cpp` when changing species. These settings do not select a
-gas automatically. The Mach-to-speed conversion uses
-`gamma = (5 + RotationalDOF)/(3 + RotationalDOF)`, assuming equilibrated rotation
-in the freestream. Initial and injected particles sample rotation at the supplied
+gas automatically. The Mach-to-speed conversion uses the explicit setting
+`HeatCapacityRatio = 1.4`, giving
+`UFree = MaFree*sqrt(HeatCapacityRatio*kB*TFree/MoleculeMass)`.
+This selects the inlet velocity convention; rotation and vibration remain
+active in initialization and collisions. Initial and injected particles sample rotation at the supplied
 gas temperature, with mean `RotationalDOF*kB*T/2`.
 
 The default nitrogen VHS values follow the parameter set reported in
@@ -153,8 +156,8 @@ The constant pair collision number remains `Z = 5`, with full rotational wall
 accommodation. At fixed Mach number, changing species also changes the flow speed.
 
 The implementation uses a constant-probability, pair-based Larsen–Borgnakke
-model. An accepted collision redistributes energy with probability `1/Z`;
-otherwise it scatters elastically and retains each particle's rotational energy.
+model. An accepted collision redistributes rotational energy with probability `1/Z`;
+otherwise it retains each particle's rotational energy.
 On redistribution, the relative translational energy `m*g*g/4` and both rotational
 energies form one pool. A Dirichlet distribution partitions it with shapes
 `(2.5 - ViscosityIndex, RotationalDOF/2, RotationalDOF/2)`. Isotropic scattering
@@ -174,8 +177,47 @@ independent of CLL's translational coefficients. MPI transfers include rotationa
 energy and its accumulated cell moment.
 
 This model supports continuous rotation with constant degrees of freedom and
-`ViscosityIndex` in [0.5, 1]. Vibrational energy, chemistry, quantized rotation,
-and temperature-dependent relaxation rates are not implemented.
+`ViscosityIndex` in [0.5, 1].
+
+## Vibrational mode
+
+Nitrogen also has one quantized harmonic-oscillator mode, currently disabled
+for the 3000 K vibration on/off comparison.
+Each particle stores its vibrational energy in `EVib` [J above the ground state]:
+`EVib = level*kB*VibrationalTheta`, where `level` is a nonnegative integer.
+The settings in `src/Collision.cpp` are:
+
+```cpp
+bool VibrationalMode = false;              // Set true to enable vibration.
+double VibrationalTheta = 3371.0;          // N2 characteristic temperature [K]
+double VibrationalCollisionNumber = 100.0; // Per-particle exchange probability 1/Z
+double VibrationalWallAccommodation = 1.0;
+```
+
+The characteristic temperature follows
+[SPARTA's nitrogen species data](https://github.com/sparta/sparta/blob/master/data/air.species).
+`Z = 100` is an adjustable constant model setting, not a calibrated nitrogen
+relaxation law. Use `Z >= 1`, accommodation in [0, 1], and a positive characteristic
+temperature; settings are used directly without validation.
+
+After rotational redistribution, each collision partner independently relaxes
+vibration with probability `1/Z`. Its available pool is the current relative
+translational energy plus its own `EVib`. The code samples an accessible level
+with weight `(1 - level*kB*theta/pool)^(1.5 - ViscosityIndex)` and returns the
+remaining energy to translation. The other molecule's vibration and both
+rotational energies stay fixed during that step. These sequential exchanges
+preserve the VHS equilibrium distribution, total energy, and momentum. See
+[SPARTA's discrete vibrational collision sampling](https://github.com/sparta/sparta/blob/master/src/collide_vss.cpp).
+
+Initial and injected particles sample Boltzmann-distributed levels at the gas
+temperature, with mean energy `kB*theta/(exp(theta/T)-1)`. Specular walls retain
+vibration; diffuse and CLL walls resample it at `Tw` with probability
+`VibrationalWallAccommodation`. MPI transfers include `EVib` and its cell sum.
+The current freestream temperature is 3000 K. When vibration is enabled,
+the equilibrium excited fraction is `exp(-3371/T)`: about 32.5% at
+3000 K, compared with 3.4% at 1000 K and nearly zero at 200 K. This is a gradual
+population change, with no sharp activation temperature. Chemistry, anharmonicity,
+quantized rotation, and temperature-dependent relaxation rates are not included.
 
 ## Results
 
@@ -200,21 +242,31 @@ the folders automatically. Results
 always go into the source project's `results/` folder, regardless of where the
 executable is launched.
 
-The JSON file records geometry, wall model, flow angle, and simulation settings.
+The JSON file records geometry, wall model, flow angle, and simulation settings,
+including the freestream gamma and speed.
 Keep it alongside the field for plotting. The Knudsen number printed during setup
 uses `BoxHeight` as the reference length.
 
 CLL metadata also records both accommodation coefficients.
 The JSON `rotation` entry records degrees of freedom, pair collision number,
-and rotational wall accommodation.
+and rotational wall accommodation. The `vibration` entry records whether the
+mode is enabled, its characteristic temperature, collision number, and wall
+accommodation.
 
 Each wall-model folder also contains `DSMC2D_Rotation.plt`, with two header lines
 and columns `X Y Trot Ttotal`. Here `Trot = 2*mean(ERot)/(RotationalDOF*kB)`
-and `Ttotal = (3*T + RotationalDOF*Trot)/(3 + RotationalDOF)`. Both temperatures
+and `Ttotal` is the equilibrium temperature with the same total thermal energy,
+including vibration. With vibration disabled,
+`Ttotal = (3*T + RotationalDOF*Trot)/(3 + RotationalDOF)`. Both temperatures
 are in kelvin. Empty cells use zero; `Trot` is zero when rotation is disabled.
 The existing field and plotting scripts continue to use translational `T`.
 
-The file contains two header lines followed by these columns:
+`DSMC2D_Vibration.plt` has columns `X Y Tvib EVib`, where `EVib` is the cell's
+mean vibrational energy per molecule [J] and
+`Tvib = theta/log(1 + kB*theta/mean(EVib))`. The ground state corresponds to zero
+vibrational temperature. These files are written by new solver runs.
+
+The main `DSMC2D_Field.plt` file contains two header lines followed by these columns:
 
 | Column | Quantity | Unit |
 | --- | --- | --- |
@@ -244,9 +296,10 @@ python postprocessing/plot_field.py
 ```
 
 For runs with active rotation, this also saves `dsmc_rotational_temperature.png`,
-showing rotational temperature in kelvin. It reads `DSMC2D_Rotation.plt` beside
-the selected field file; the field, rotation file, and JSON metadata must be from
-the same run. The default run is selected by `WALL_MODEL` in
+showing rotational temperature in kelvin. Active vibration adds
+`dsmc_vibrational_temperature.png`. These use `DSMC2D_Rotation.plt` and
+`DSMC2D_Vibration.plt` beside the field file; all files and JSON metadata must be
+from the same run. The default run is selected by `WALL_MODEL` in
 `postprocessing/plot_cli.py`; pass another `DSMC2D_Field.plt` path to change it.
 
 Save temperature and pressure plots along the grid column closest to a chosen
@@ -256,30 +309,36 @@ Save temperature and pressure plots along the grid column closest to a chosen
 python postprocessing/plot_x.py --x -5
 ```
 
-After completing both cases, compare them with:
+Compare the saved CLL cases with SPARTA at 200 K and 3000 K:
 
 ```bash
 python postprocessing/compare_runs.py
 ```
 
-The script reads the field from each model folder and overlays temperature,
-pressure, density, and speed. Plots are saved in `results/plots/comparison/`.
-If a CLL result exists in `results/cll/`, it is included automatically with its
-accommodation coefficients in the legend.
+The script pairs `results/cll_200K/DSMC2D_Field.plt` with
+`sparta_results/sparta_y_x_-5_larsen.plt`. The 3000 K panel compares
+`results/cll_3000K_vibration_on/` and `results/cll_3000K_vibration_off/`
+against `sparta_results/sparta_y_x_-5_3000k.plt`. These are snapshots of
+100,000-step CLL runs; the 3000 K cases both use gamma = 1.4 and the same
+4466 m/s inlet speed, with rotation enabled.
+The latest run remains in `results/cll/`.
+
+Each temperature, pressure, density, and speed figure shows two panels with
+separate vertical scales. Solid blue lines are DSMC with vibration enabled,
+green dash-dot lines are DSMC with vibration disabled, and dashed orange lines
+are SPARTA. Plots are saved in `results/plots/comparison/`. The legend identifies
+the internal-energy setting for each DSMC run.
 Change `PROFILE_AXIS` and `PROFILE_POSITION` near the top of `compare_runs.py`
-to choose the line. The default is along x at y = 0; use `PROFILE_AXIS = "y"`
-and `PROFILE_POSITION = -5.0` for a vertical profile at x = -5.
+to choose the line. The default is a vertical profile at x = -5 m
+(`PROFILE_AXIS = "y"`, `PROFILE_POSITION = -5`).
 
 For single-field plots, select `WALL_MODEL = "specular"`, `"diffuse"`, or `"cll"` near
 the top of `postprocessing/plot_cli.py`. No path arguments are needed.
 
-The comparison also reads `sparta_y_x_-5_specular.plt`,
-`sparta_y_x_-5_diffuse.plt`, and `sparta_y_x_-5_cll.plt` from the project root,
-with separate SPARTA labels for each wall model. The exports must have the same eight field columns
-listed above, in SI units, and two header lines. For this y-profile at x = -5 m,
-set `PROFILE_AXIS = "y"` and `PROFILE_POSITION = -5` in `compare_runs.py`.
-Set an entry in `SPARTA_FILES` to `None` to omit that reference, or edit its path
-for another file. Replace a file with a new SPARTA export to update the comparison.
+The other SPARTA exports remain in `sparta_results/`. Edit `COMPARISON_CASES`
+in `compare_runs.py` to change the temperatures or files being compared. SPARTA exports
+must have the same eight field columns listed above, in SI units, and two header
+lines. Replace a file with a new SPARTA export to update the reference.
 
 SPARTA values are plotted without density rescaling. Its export has no simulation
 metadata, so match freestream density, geometry, angle, wall model, and sampling
@@ -304,7 +363,8 @@ Use `--help` on either script to see its options.
 The build includes checks for face and corner intersections, grazing trajectories,
 initial particle exclusion, flow-angle calculations, outgoing wall reflections,
 and Larsen–Borgnakke conservation, partition statistics, closed-gas equilibration,
-thermal rotation, wall accommodation, sampling, and MPI datatype transfers:
+thermal rotation and vibration, quantum-level populations, wall accommodation,
+sampling, and MPI datatype transfers:
 
 ```bash
 ctest --test-dir build --output-on-failure
@@ -326,6 +386,7 @@ DSMC_erlend/
 ├── src/              # Entry point and solver implementations
 ├── rng/              # Random number generators
 ├── postprocessing/   # Python plotting scripts and requirements
+├── sparta_results/   # SPARTA reference exports for comparison
 ├── tests/            # Geometry and wall-reflection checks
 ├── results/          # Generated field data and plots
 ├── build/            # Generated build files and executable
@@ -338,7 +399,7 @@ DSMC_erlend/
 | `Initialization` | Time/gas/sampling parameters, derived gas properties, and initial conditions |
 | `Boundary` | Particle injection, physical boundaries, motion, and wall reflection |
 | `Geometry` | Domain/grid/obstacle settings, cell dimensions, indexing, and obstacle exclusion |
-| `Collision` | Binary collision selection, elastic scattering, and Larsen–Borgnakke rotation |
+| `Collision` | Binary collision selection, scattering, rotational and vibrational energy exchange |
 | `Sampling` | Accumulate moments and write field output |
 | `MPIManager` | Domain decomposition, particle exchange, and field gathering |
 

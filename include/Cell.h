@@ -8,4 +8,5 @@ typedef struct cell {
     double CountV2V[3];      // Squared speed times velocity sum
     double CountNC;          // Collision count
     double CountERot;        // Rotational energy sum [J]
+    double CountEVib;        // Vibrational energy sum [J]
 } CELL;

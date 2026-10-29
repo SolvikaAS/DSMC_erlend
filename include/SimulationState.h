@@ -15,6 +15,7 @@ extern int PrintPeriod;
 extern double NPCFree;
 extern double MolarMass;
 extern double MaFree;
+extern double HeatCapacityRatio;
 extern double NFree;
 extern double TFree;
 extern double AttackAngle;

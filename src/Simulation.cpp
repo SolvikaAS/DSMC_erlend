@@ -116,13 +116,7 @@ int RunSimulation(int argc, char **argv)
     int GlobalNP = 0;
 
     MPI_Reduce(
-        &NP,
-        &GlobalNP,
-        1,
-        MPI_INT,
-        MPI_SUM,
-        0,
-        MPI_COMM_WORLD
+        &NP,&GlobalNP,1,MPI_INT,MPI_SUM,0,MPI_COMM_WORLD
     );
 
     if (MPIRank == 0)
@@ -165,23 +159,11 @@ int RunSimulation(int argc, char **argv)
                     int GlobalNC = 0;
 
                     MPI_Reduce(
-                        &NP,
-                        &GlobalNP,
-                        1,
-                        MPI_INT,
-                        MPI_SUM,
-                        0,
-                        MPI_COMM_WORLD
+                        &NP,&GlobalNP,1,MPI_INT,MPI_SUM,0,MPI_COMM_WORLD
                     );
 
                     MPI_Reduce(
-                        &NC,
-                        &GlobalNC,
-                        1,
-                        MPI_INT,
-                        MPI_SUM,
-                        0,
-                        MPI_COMM_WORLD
+                        &NC,&GlobalNC,1,MPI_INT,MPI_SUM,0,MPI_COMM_WORLD
                     );
 
                     if (MPIRank == 0)

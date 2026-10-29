@@ -22,6 +22,7 @@ void Sampling () ///////////////////////////////////////////////////////////////
                                 for ( int i = 0; i < NPC[k][l]; i++ ) {
                                         C[k][l].CountNP += 1.0;
                                         C[k][l].CountERot += P[IPC[k][l][i]].ERot;
+                                        C[k][l].CountEVib += P[IPC[k][l][i]].EVib;
                                         double V2 = sqr3 ( P[IPC[k][l][i]].V );
                                         for ( int m = 0; m < 3; m++ ) {
                                                 C[k][l].CountV[m] += P[IPC[k][l][i]].V[m];
@@ -232,14 +233,20 @@ void Printing(
 
     // Separate diagnostic preserves the existing eight-column field format.
     std::ofstream rotation(outputDirectory / "DSMC2D_Rotation.plt");
+    std::ofstream vibration(outputDirectory / "DSMC2D_Vibration.plt");
+    vibration << std::scientific << std::setprecision(10)
+              << "VARIABLES = \"X\" \"Y\" \"Tvib\" \"EVib\"\n"
+              << "ZONE I=" << NX << " J=" << NY << '\n';
     rotation << std::scientific << std::setprecision(10)
              << "VARIABLES = \"X\" \"Y\" \"Trot\" \"Ttotal\"\n"
              << "ZONE I=" << NX << " J=" << NY << '\n';
     for (int k = 0; k < NX; ++k)
         for (int l = 0; l < NY; ++l) {
             const CELL &cell = GlobalField[k * NY + l];
-            double trot = 0.0, ttrans = 0.0;
+            double trot = 0.0, ttrans = 0.0, meanRotation = 0.0, meanVibration = 0.0;
             if (cell.CountNP > 0.0) {
+                meanRotation = cell.CountERot / cell.CountNP;
+                meanVibration = cell.CountEVib / cell.CountNP;
                 if (RotationalDOF > 0)
                     trot = 2.0 * cell.CountERot
                            / (RotationalDOF * BOLTZMANN_CONSTANT * cell.CountNP);
@@ -249,10 +256,17 @@ void Printing(
                               / (3.0 * BOLTZMANN_CONSTANT);
                 }
             }
-            rotation << X1 + (k + 0.5)*DX << ' ' << Y1 + (l + 0.5)*DY << ' '
-                     << trot << ' ' << (3.0*ttrans + RotationalDOF*trot)/(3.0+RotationalDOF)
+            const double x = X1 + (k + 0.5)*DX;
+            const double y = Y1 + (l + 0.5)*DY;
+            const double thermalEnergy = 1.5 * BOLTZMANN_CONSTANT * ttrans
+                                         + meanRotation + meanVibration;
+            rotation << x << ' ' << y << ' ' << trot << ' '
+                     << EquilibriumTemperature(thermalEnergy)
                      << '\n';
+            vibration << x << ' ' << y << ' ' << VibrationalTemperature(meanVibration)
+                      << ' ' << meanVibration << '\n';
         }
+    vibration.close();
     rotation.close();
     if (!rotation) {
         std::cerr << "ERROR: Could not write rotational field\n";
@@ -271,6 +285,7 @@ void Printing(
              << "  \"wall_model\": \"" << WallModelName() << "\",\n"
              << "  \"freestream\": {\"number_density\": " << NFree
              << ", \"temperature\": " << TFree << ", \"mach\": " << MaFree
+             << ", \"gamma\": " << HeatCapacityRatio << ", \"speed\": " << UFree
              << ", \"molar_mass\": " << MolarMass << "},\n"
              << "  \"grid\": {\"nx\": " << NX << ", \"ny\": " << NY
              << ", \"bounds\": [" << X1 << ", " << X2 << ", " << Y1 << ", " << Y2
@@ -284,6 +299,10 @@ void Printing(
              << "  \"rotation\": {\"degrees_of_freedom\": " << RotationalDOF
              << ", \"pair_collision_number\": " << RotationalCollisionNumber
              << ", \"wall_accommodation\": " << RotationalWallAccommodation << "},\n"
+             << "  \"vibration\": {\"enabled\": " << (VibrationalMode ? "true" : "false")
+             << ", \"theta\": " << VibrationalTheta
+             << ", \"collision_number\": " << VibrationalCollisionNumber
+             << ", \"wall_accommodation\": " << VibrationalWallAccommodation << "},\n"
              << "  \"wall_temperature\": " << Tw;
     if (WallInteraction == WallModel::CLL)
         metadata << ",\n  \"cll_accommodation\": {\"normal\": " << CLLNormalAccommodation

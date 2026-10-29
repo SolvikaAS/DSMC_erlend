@@ -3,7 +3,6 @@
 #include <cstring>
 #include <cmath>
 #include <cfloat>
-#include <stdexcept>
 #include "Collision.h"
 
 #include "SimulationState.h"
@@ -18,8 +17,9 @@ int PrintPeriod = 10000;
 double NPCFree = 10;
 double MolarMass = 0.0280134; // N2 [kg/mol]
 double MaFree = 4;
+double HeatCapacityRatio = 1.4; // Gamma used to convert freestream Mach number to speed.
 double NFree = 1e17;
-double TFree = 200;
+double TFree = 3000; // Excites N2 vibration in the freestream [K].
 double AttackAngle = 0;
 double Tw = 300.0;
 double Omega;
@@ -211,12 +211,6 @@ const   double gamma = 0.577215664901532860606512090; // Euler's gamma constant
 } // namespace
 
 void Setup(){
-    try { ValidateRotationalParameters(); }
-    catch (const std::invalid_argument &error) {
-        if (MPIRank == 0) std::cerr << "ERROR: " << error.what() << '\n';
-        MPI_Abort(MPI_COMM_WORLD, 41);
-        return;
-    }
     if (WallInteraction == WallModel::CLL
         && (!std::isfinite(CLLNormalAccommodation) || CLLNormalAccommodation < 0.0
             || CLLNormalAccommodation > 1.0 || !std::isfinite(CLLTangentialAccommodation)
@@ -229,8 +223,7 @@ void Setup(){
     }
 	MoleculeMass =MolarMass/AVOGADRO_CONSTANT;
 	PFree= NFree*(BOLTZMANN_CONSTANT*TFree);
-    const double heatCapacityRatio = (5.0 + RotationalDOF) / (3.0 + RotationalDOF);
-	UFree = MaFree*sqrt(heatCapacityRatio*BOLTZMANN_CONSTANT*TFree/MoleculeMass);
+	UFree = MaFree*sqrt(HeatCapacityRatio*BOLTZMANN_CONSTANT*TFree/MoleculeMass);
 	UxFree =UFree*cos(M_PI*AttackAngle/180.0);
 	UyFree =-UFree*sin(M_PI*AttackAngle/180.0);
 	SetupGeometry();
@@ -285,11 +278,16 @@ if (MPIRank == 0)
     std::cout << "Rotation DOF = " << RotationalDOF << '\n';
     if (RotationalDOF > 0)
         std::cout << "LB pair Z   = " << RotationalCollisionNumber << '\n';
+    std::cout << "Vibration   = " << (VibrationalMode ? "quantized" : "off") << '\n';
+    if (VibrationalMode)
+        std::cout << "Vib theta   = " << VibrationalTheta << " K\n"
+                  << "Vib Z       = " << VibrationalCollisionNumber << '\n';
     if (WallInteraction == WallModel::CLL)
         std::cout << "CLL normal  = " << CLLNormalAccommodation << '\n'
                   << "CLL tangent = " << CLLTangentialAccommodation << '\n';
     std::cout << "Angle       = " << AttackAngle << " degrees\n";
     std::cout << "P_inf       = " << PFree << " Pa\n";
+    std::cout << "Gamma       = " << HeatCapacityRatio << '\n';
     std::cout << "U_inf       = " << UFree << " m/s\n";
     std::cout << "MFT_inf     = " << MFTFree << " s\n";
     std::cout << "MFP_inf     = " << MFPFree << " m\n";

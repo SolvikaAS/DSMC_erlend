@@ -1,4 +1,4 @@
-"""Overlay saved DSMC profiles and an optional exported SPARTA profile."""
+"""Compare DSMC CLL and SPARTA profiles at 200 K and 3000 K."""
 
 import json
 from pathlib import Path
@@ -13,11 +13,13 @@ PROFILE_AXIS = "y"       # "x": along x at fixed y; "y": along y at fixed x.
 PROFILE_POSITION = -5   # Fixed coordinate in metres.
 RESULTS_DIRECTORY = Path(__file__).resolve().parents[1] / "results"
 OUTPUT_DIRECTORY = RESULTS_DIRECTORY / "plots" / "comparison"
-SPARTA_FILES = {
-    "specular": RESULTS_DIRECTORY.parent / "sparta_y_x_-5_specular.plt",
-    "diffuse": RESULTS_DIRECTORY.parent / "sparta_y_x_-5_diffuse.plt",
-    "cll": RESULTS_DIRECTORY.parent / "sparta_y_x_-5_cll.plt",
-}  # Set a path to None to disable its curve.
+SPARTA_DIRECTORY = RESULTS_DIRECTORY.parent / "sparta_results"
+COMPARISON_CASES = {
+    200: ([RESULTS_DIRECTORY / "cll_200K"], SPARTA_DIRECTORY / "sparta_y_x_-5_larsen.plt"),
+    3000: ([RESULTS_DIRECTORY / "cll_3000K_vibration_on",
+            RESULTS_DIRECTORY / "cll_3000K_vibration_off"],
+           SPARTA_DIRECTORY / "sparta_y_x_-5_3000k.plt"),
+}
 
 
 def resolve_field(path):
@@ -71,7 +73,7 @@ def load_sparta(path, wall_model="diffuse"):
 
 def check_settings(first, second):
     for key in ("obstacle", "angle_of_attack_degrees", "freestream", "grid",
-                "sampling", "collision_model", "wall_temperature", "rotation"):
+                "sampling", "collision_model", "wall_temperature", "rotation", "vibration"):
         a = first["metadata"].get(key)
         b = second["metadata"].get(key)
         if a != b:
@@ -113,20 +115,26 @@ def extract_profile(run, axis, target):
 
 
 def main():
-    paths = [RESULTS_DIRECTORY / "specular", RESULTS_DIRECTORY / "diffuse"]
-    if (RESULTS_DIRECTORY / "cll" / "DSMC2D_Field.plt").is_file():
-        paths.append(RESULTS_DIRECTORY / "cll")
     axis = PROFILE_AXIS
     target = PROFILE_POSITION
     if axis not in ("x", "y") or not np.isfinite(target):
         raise SystemExit("Set PROFILE_AXIS to x or y and PROFILE_POSITION to a finite coordinate.")
     try:
-        runs = [load_run(path) for path in paths]
-        #for run in runs[1:]:
-            #check_settings(runs[0], run)
-        for wall_model, path in SPARTA_FILES.items():
-            if path is not None:
-                runs.append(load_sparta(path, wall_model))
+        runs = []
+        for temperature, (dsmc_paths, sparta_path) in COMPARISON_CASES.items():
+            case_runs = []
+            for path in dsmc_paths:
+                dsmc = load_run(path)
+                vibration = dsmc["metadata"].get("vibration", {}).get("enabled", False)
+                mode = "on" if vibration else "off"
+                model = dsmc["metadata"]["wall_model"].upper()
+                dsmc["label"] = f"DSMC {model} (vibration {mode})"
+                case_runs.append(dsmc)
+            sparta = load_sparta(sparta_path, "larsen")
+            case_runs.append(sparta)
+            for run in case_runs:
+                run["case_temperature"] = temperature
+                runs.append(run)
         profiles = [extract_profile(run, axis, target) for run in runs]
         if not all(np.isclose(profiles[0][2], profile[2], rtol=0, atol=1e-10)
                    for profile in profiles[1:]):
@@ -144,7 +152,7 @@ def main():
     print(f"Requested {fixed_axis} = {target:g} m; using {fixed_axis} = {actual:g} m")
     for run in runs:
         label = run_label(run)
-        print(f"{label}: {run['path']}")
+        print(f"{run['case_temperature']} K — {label}: {run['path']}")
     quantities = {
         "temperature": ("Temperature", "K"),
         "pressure": ("Pressure", "Pa"),
@@ -152,16 +160,26 @@ def main():
         "speed": ("In-plane speed", "m/s"),
     }
     for quantity, (title, unit) in quantities.items():
-        fig, ax = plt.subplots(figsize=(8, 5))
-        for index, (run, (coordinates, values, _)) in enumerate(zip(runs, profiles)):
-            label = run_label(run)
-            ax.plot(coordinates, values[quantity], label=label,
-                    linestyle=("-", "--", "-.", ":")[index % 4])
-        ax.set_xlabel(f"{axis} [m]")
-        ax.set_ylabel(f"{title} [{unit}]")
-        ax.set_title(f"{title} comparison at {fixed_axis} = {actual:.3f} m")
-        ax.grid(alpha=0.3)
-        ax.legend()
+        fig, axes = plt.subplots(1, len(COMPARISON_CASES), figsize=(14, 5),
+                                 sharex=True, squeeze=False)
+        for ax, temperature in zip(axes[0], COMPARISON_CASES):
+            for run, (coordinates, values, _) in zip(runs, profiles):
+                if run["case_temperature"] != temperature:
+                    continue
+                reference = run.get("reference", False)
+                vibration = run["metadata"].get("vibration", {}).get("enabled", False)
+                color = "tab:blue" if vibration else "tab:green"
+                style = "-" if vibration else "-."
+                if reference:
+                    color, style = "tab:orange", "--"
+                ax.plot(coordinates, values[quantity], label=run_label(run),
+                        color=color, linestyle=style)
+            ax.set_xlabel(f"{axis} [m]")
+            ax.set_ylabel(f"{title} [{unit}]")
+            ax.set_title(f"Freestream temperature: {temperature} K")
+            ax.grid(alpha=0.3)
+            ax.legend()
+        fig.suptitle(f"{title} comparison at {fixed_axis} = {actual:.3f} m")
         fig.tight_layout()
         save_figure(fig, OUTPUT_DIRECTORY, f"compare_{quantity}_along_{axis}_{fixed_axis}_{actual:.3f}")
 

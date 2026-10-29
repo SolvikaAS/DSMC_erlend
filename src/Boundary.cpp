@@ -85,6 +85,7 @@ void GenerateNewParticles (double X1, double Y1, double X2, double Y2,double Nga
 		v2rand_uniform_rect(P[i].X[0],P[i].X[1],X1,X2,Y1,Y2);
 		vrand_MB (P[i].V,MoleculeMass,Ugas,Tgas);
 		P[i].ERot = SampleRotationalEnergy(Tgas);
+		P[i].EVib = SampleVibrationalEnergy(Tgas);
 		if (MoveFlag ==1){
 			P[i].X[0] += Dt*P[i].V[0];
 			P[i].X[1] += Dt*P[i].V[1];
@@ -318,6 +319,7 @@ void MoveParticles()
                 break;
         }
         RelaxRotationAtWall(P[i], Tw, WallInteraction == WallModel::Specular);
+        RelaxVibrationAtWall(P[i], Tw, WallInteraction == WallModel::Specular);
         DragImpulseTotal += Weight * MoleculeMass * (vxIn - P[i].V[0]);
         ++DragCollisionCount;
 

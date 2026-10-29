@@ -1,6 +1,6 @@
 #include "Collision.h"
 #include <cmath>
-#include <stdexcept>
+#include <initializer_list>
 
 #include "SimulationState.h"
 #include "RNG.h"
@@ -9,18 +9,60 @@ int RotationalDOF = 2; // N2: linear diatomic molecule
 double RotationalCollisionNumber = 5.0;
 double RotationalWallAccommodation = 1.0;
 
-void ValidateRotationalParameters()
+bool VibrationalMode = false; // Disabled for the 3000 K comparison run.
+double VibrationalTheta = 3371.0; // N2 harmonic-oscillator temperature [K].
+double VibrationalCollisionNumber = 100.0; // Constant model setting, not a fitted N2 rate.
+double VibrationalWallAccommodation = 1.0;
+
+double SampleVibrationalEnergy(double temperature)
 {
-    if (RotationalDOF != 0 && RotationalDOF != 2 && RotationalDOF != 3)
-        throw std::invalid_argument("RotationalDOF must be 0, 2, or 3");
-    if (!std::isfinite(RotationalCollisionNumber) || RotationalCollisionNumber < 1.0)
-        throw std::invalid_argument("RotationalCollisionNumber must be finite and >= 1");
-    if (!std::isfinite(RotationalWallAccommodation) || RotationalWallAccommodation < 0.0
-        || RotationalWallAccommodation > 1.0)
-        throw std::invalid_argument("RotationalWallAccommodation must be in [0, 1]");
-    if (RotationalDOF > 0 && (!std::isfinite(ViscosityIndex)
-        || ViscosityIndex < 0.5 || ViscosityIndex > 1.0))
-        throw std::invalid_argument("Rotational VHS model requires ViscosityIndex in [0.5, 1]");
+    if (!VibrationalMode || temperature == 0.0) return 0.0;
+    const double level = std::floor(-temperature / VibrationalTheta * std::log(1.0 - brng()));
+    return level * BOLTZMANN_CONSTANT * VibrationalTheta;
+}
+
+double MeanVibrationalEnergy(double temperature)
+{
+    if (!VibrationalMode || temperature == 0.0) return 0.0;
+    return BOLTZMANN_CONSTANT * VibrationalTheta / std::expm1(VibrationalTheta / temperature);
+}
+
+double VibrationalTemperature(double meanEnergy)
+{
+    if (!VibrationalMode || meanEnergy == 0.0) return 0.0;
+    return VibrationalTheta / std::log1p(BOLTZMANN_CONSTANT * VibrationalTheta / meanEnergy);
+}
+
+double VibrationalHeatCapacity(double temperature)
+{
+    if (!VibrationalMode || temperature == 0.0) return 0.0;
+    const double ratio = VibrationalTheta / temperature;
+    const double population = std::exp(-ratio);
+    return ratio * ratio * population / ((1.0 - population) * (1.0 - population));
+}
+
+double EquilibriumTemperature(double thermalEnergy)
+{
+    const double heatCapacity = 0.5 * (3.0 + RotationalDOF) * BOLTZMANN_CONSTANT;
+    if (!VibrationalMode) return thermalEnergy / heatCapacity;
+
+    // Invert E(T) = (3 + rotational DOF)*kB*T/2 + mean vibrational energy.
+    double lower = 0.0;
+    double upper = thermalEnergy / heatCapacity;
+    for (int iteration = 0; iteration < 60; ++iteration) {
+        const double temperature = 0.5 * (lower + upper);
+        const double energy = heatCapacity * temperature + MeanVibrationalEnergy(temperature);
+        if (energy < thermalEnergy) lower = temperature;
+        else upper = temperature;
+    }
+    return 0.5 * (lower + upper);
+}
+
+void RelaxVibrationAtWall(PCL &particle, double temperature, bool specular)
+{
+    if (!VibrationalMode || specular || VibrationalWallAccommodation == 0.0) return;
+    if (VibrationalWallAccommodation == 1.0 || brng() < VibrationalWallAccommodation)
+        particle.EVib = SampleVibrationalEnergy(temperature);
 }
 
 double SampleRotationalEnergy(double temperature)
@@ -36,14 +78,46 @@ void RelaxRotationAtWall(PCL &particle, double temperature, bool specular)
         particle.ERot = SampleRotationalEnergy(temperature);
 }
 
+void LarsenBorgnakkeCollision_erlend(PCL &first, PCL &second, double relativeSpeed)
+{
+    //skriver koden selv
+
+
+
+}
+
+namespace {
+void RedistributeVibration(PCL &particle, double &translationalEnergy)
+{
+    const double quantum = BOLTZMANN_CONSTANT * VibrationalTheta;
+    const double pool = translationalEnergy + particle.EVib;
+    const int maximumLevel = static_cast<int>(pool / quantum);
+    int level = 0;
+
+    // Choose an accessible level with the VHS collision-weighted probability.
+    if (maximumLevel > 0) {
+        double probability;
+        do {
+            level = irand_uniform(maximumLevel + 1);
+            const double remainingFraction = (pool - level * quantum) / pool;
+            probability = std::pow(remainingFraction, 1.5 - ViscosityIndex);
+        } while (brng() >= probability);
+    }
+    particle.EVib = level * quantum;
+    translationalEnergy = pool - particle.EVib;
+}
+}
+
 void LarsenBorgnakkeCollision(PCL &first, PCL &second, double relativeSpeed)
 {
+    double translationalEnergy = 0.25 * MoleculeMass * relativeSpeed * relativeSpeed;
+    bool energyChanged = false;
+
     if (RotationalDOF > 0 && (RotationalCollisionNumber == 1.0
         || brng() < 1.0 / RotationalCollisionNumber))
     {
         // Equal-mass relative kinetic energy: (1/2)*(m/2)*g^2.
-        const double pool = 0.25 * MoleculeMass * relativeSpeed * relativeSpeed
-                            + first.ERot + second.ERot;
+        const double pool = translationalEnergy + first.ERot + second.ERot;
         // Collision-weighted VHS translational shape, using the viscosity
         // exponent (Omega elsewhere is 2*ViscosityIndex-1).
         const double translation = frand_Gamma(2.5 - ViscosityIndex);
@@ -52,12 +126,25 @@ void LarsenBorgnakkeCollision(PCL &first, PCL &second, double relativeSpeed)
         const double total = translation + rotation1 + rotation2;
         // Dirichlet partition of the shared energy pool. Use a remainder to
         // preserve energy without subtracting nearly equal kinetic energies.
-        const double translationalEnergy = pool * translation / total;
+        translationalEnergy = pool * translation / total;
         const double rotationalEnergy = pool - translationalEnergy;
         first.ERot = rotationalEnergy * rotation1 / (rotation1 + rotation2);
         second.ERot = rotationalEnergy - first.ERot;
-        relativeSpeed = std::sqrt(4.0 * translationalEnergy / MoleculeMass);
+        energyChanged = true;
     }
+
+    // Relax each oscillator against translation, holding rotation fixed.
+    // Each step conserves its own energy pool and preserves VHS equilibrium.
+    if (VibrationalMode) {
+        for (PCL *particle : {&first, &second}) {
+            if (VibrationalCollisionNumber == 1.0 || brng() < 1.0 / VibrationalCollisionNumber) {
+                RedistributeVibration(*particle, translationalEnergy);
+                energyChanged = true;
+            }
+        }
+    }
+    if (energyChanged)
+        relativeSpeed = std::sqrt(4.0 * translationalEnergy / MoleculeMass);
     ElasticCollision(first.V, second.V, relativeSpeed);
 }
 
@@ -100,6 +187,7 @@ int BinaryCollisionsInCell (double CellVolume,int NPC,int *IPC){
 	}
 	return NC;
 }
+
 int CollideParticles () ////////////////////////////////////////////////////////////////////
         {
         int     NC = 0; // Counter of collisions

@@ -7,9 +7,21 @@ extern int RotationalDOF;
 extern double RotationalCollisionNumber;
 // Probability of thermalizing rotation at a diffuse/CLL wall; specular retains it.
 extern double RotationalWallAccommodation;
-void ValidateRotationalParameters();
 double SampleRotationalEnergy(double temperature);
 void RelaxRotationAtWall(PCL &particle, double temperature, bool specular);
+
+// One quantized harmonic oscillator: energy = level * kB * theta.
+extern bool VibrationalMode;
+extern double VibrationalTheta; // Characteristic vibrational temperature [K].
+extern double VibrationalCollisionNumber; // Per-particle exchange probability = 1/Z.
+extern double VibrationalWallAccommodation;
+double SampleVibrationalEnergy(double temperature);
+double MeanVibrationalEnergy(double temperature);
+double VibrationalTemperature(double meanEnergy);
+double VibrationalHeatCapacity(double temperature); // In units of kB.
+double EquilibriumTemperature(double thermalEnergy); // Energy per molecule [J].
+void RelaxVibrationAtWall(PCL &particle, double temperature, bool specular);
+
 void LarsenBorgnakkeCollision(PCL &first, PCL &second, double relativeSpeed);
 
 // Binary collision selection and scattering.

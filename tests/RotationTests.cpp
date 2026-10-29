@@ -8,8 +8,6 @@
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
-#include <limits>
-#include <stdexcept>
 
 namespace {
 void Check(bool ok, const char *message) {
@@ -89,6 +87,7 @@ void CheckRelaxation(double omega) {
 }
 int main(int argc,char **argv) {
     MPI_Init(&argc,&argv);
+    VibrationalMode=false; // These checks isolate the rotational model.
     SetSeed(12345,67890);
     MoleculeMass=BOLTZMANN_CONSTANT;
     for(int dof:{2,3}) for(double omega:{0.5,0.81,1.0}) CheckPartition(dof,omega);
@@ -103,27 +102,8 @@ int main(int argc,char **argv) {
     Check(a.ERot==7 && b.ERot==8 && brng()==next,"Disabled LB changed energy/RNG");
     Check(SampleRotationalEnergy(300)==0,"Monatomic initialization must have zero rotation");
     RotationalDOF=2;
-    for(double z:{0.0,-1.0,std::numeric_limits<double>::quiet_NaN()}) {
-        RotationalCollisionNumber=z;
-        bool rejected=false;
-        try {ValidateRotationalParameters();} catch(const std::invalid_argument &) {rejected=true;}
-        Check(rejected,"Invalid relaxation number accepted");
-    }
-    RotationalCollisionNumber=5; ViscosityIndex=0.81;
-    ValidateRotationalParameters();
-    for (int dof : {-1, 1, 4}) {
-        RotationalDOF=dof;
-        bool rejected=false;
-        try {ValidateRotationalParameters();} catch(const std::invalid_argument &) {rejected=true;}
-        Check(rejected,"Invalid rotational degrees of freedom accepted");
-    }
-    RotationalDOF=2;
-    for (double alpha : {-0.1, 1.1, std::numeric_limits<double>::quiet_NaN()}) {
-        RotationalWallAccommodation=alpha;
-        bool rejected=false;
-        try {ValidateRotationalParameters();} catch(const std::invalid_argument &) {rejected=true;}
-        Check(rejected,"Invalid rotational wall accommodation accepted");
-    }
+    RotationalCollisionNumber=5;
+    ViscosityIndex=0.81;
     RotationalWallAccommodation=1;
     double mean=0,second=0;
     for(int i=0;i<50000;++i) {

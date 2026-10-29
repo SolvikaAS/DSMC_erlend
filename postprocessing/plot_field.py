@@ -1,6 +1,6 @@
 from plot_cli import parse_args, finish_figure, read_run_metadata
 
-args = parse_args("Plot DSMC density, translational/rotational temperature, pressure, and velocity fields.")
+args = parse_args("Plot DSMC density, translational/rotational/vibrational temperature, pressure, and velocity fields.")
 
 import numpy as np
 import matplotlib.pyplot as plt
@@ -68,6 +68,11 @@ if metadata.get("rotation", {}).get("degrees_of_freedom", 0) in (2, 3):
         raise ValueError("Field and rotational output coordinates do not match.")
     Trot = np.where((N > 0) & np.isfinite(rotation[:, 2]), rotation[:, 2], np.nan)
 
+Tvib = None
+if metadata.get("vibration", {}).get("enabled", False):
+    vibration = np.loadtxt(filename.with_name("DSMC2D_Vibration.plt"), skiprows=2, ndmin=2)
+    Tvib = np.where(N > 0, vibration[:, 2], np.nan)
+
 print(f"Number of points: {len(X)}")
 
 
@@ -96,6 +101,8 @@ Ty = Ty[valid]
 T  = T[valid]
 if Trot is not None:
     Trot = Trot[valid]
+if Tvib is not None:
+    Tvib = Tvib[valid]
 
 
 # ============================================================
@@ -151,6 +158,7 @@ Tygrid = make_grid(Ty)
 
 Tgrid  = make_grid(T)
 Trot_grid = make_grid(Trot) if Trot is not None else None
+Tvib_grid = make_grid(Tvib) if Tvib is not None else None
 
 
 # ============================================================
@@ -233,6 +241,9 @@ if Trot_grid is not None:
     if not Trot_valid.size:
         raise ValueError("No sampled gas cells with finite rotational temperature.")
     print(f"Trot: {Trot_valid.min():.3f} - {Trot_valid.max():.3f} K")
+if Tvib_grid is not None:
+    Tvib_valid = outside_body_values(Tvib_grid)
+    print(f"Tvib: {Tvib_valid.min():.3f} - {Tvib_valid.max():.3f} K")
 
 print(
     f"U: {np.min(U_valid):.3f} - "
@@ -434,6 +445,20 @@ if Trot_grid is not None:
         "DSMC Rotational Temperature",
         "Rotational temperature [K]",
         cmap="inferno"
+    )
+
+
+# ============================================================
+# Vibrational temperature
+# ============================================================
+
+if Tvib_grid is not None:
+    field_plot(
+        Tvib_grid,
+        "DSMC Vibrational Temperature",
+        "Vibrational temperature [K]",
+        cmap="inferno",
+        percentiles=(0, 100)
     )
 
 
