@@ -1,4 +1,4 @@
-from plot_cli import parse_args, finish_figure
+from plot_cli import parse_args, finish_figure, read_field_data
 
 args = parse_args("Plot DSMC temperature and pressure at a chosen x position.", x_slice=True)
 
@@ -20,10 +20,7 @@ kB = 1.380662e-23  # Boltzmann constant [J/K]
 # Read DSMC data
 # ============================================================
 
-data = np.loadtxt(
-    filename,
-    skiprows=2
-)
+data = read_field_data(filename)
 
 X = data[:, 0]
 Y = data[:, 1]

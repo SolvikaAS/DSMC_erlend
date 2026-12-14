@@ -5,7 +5,7 @@ from pathlib import Path
 
 import numpy as np
 
-from plot_cli import save_figure
+from plot_cli import read_field_data, save_figure
 
 
 # Change these settings here; no command-line options are needed.
@@ -32,10 +32,7 @@ def resolve_field(path):
 
 
 def read_field(field):
-    data = np.loadtxt(field, skiprows=2, ndmin=2)
-    if data.shape[1] != 8 or not np.isfinite(data[:, :2]).all():
-        raise ValueError(f"Invalid field coordinates or columns in {field}")
-    return data
+    return read_field_data(field)
 
 
 def load_run(path):
@@ -99,7 +96,7 @@ def extract_profile(run, axis, target):
         cx, cy = obstacle["center"]
         solid = ((np.abs(line[:, 0] - cx) <= obstacle["width"] / 2)
                  & (np.abs(line[:, 1] - cy) <= obstacle["height"] / 2))
-    valid = np.isfinite(line).all(axis=1) & (line[:, 2] > 0) & ~solid
+    valid = np.isfinite(line[:, :8]).all(axis=1) & (line[:, 2] > 0) & ~solid
     if not valid.any():
         raise ValueError(f"No sampled gas cells on the requested line in {run['path']}")
     values = {

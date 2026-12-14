@@ -5,8 +5,45 @@ import json
 from pathlib import Path
 import re
 
+import numpy as np
+
 # Select the model to plot here when using the single-field plotting scripts.
 WALL_MODEL = "cll"  # "specular", "diffuse", or "cll"
+
+
+def read_field_data(filename):
+    """Read the combined 12-column field or an older eight-column field."""
+    data = np.loadtxt(filename, skiprows=2, ndmin=2)
+    if data.shape[1] not in (8, 12) or not np.isfinite(data[:, :2]).all():
+        raise ValueError(f"Invalid field coordinates or columns in {filename}")
+    return data
+
+
+def read_internal_temperatures(filename, data, metadata):
+    """Prefer temperatures in Field; use separate files only for older runs."""
+    temperatures = []
+    modes = (
+        (metadata.get("rotation", {}).get("degrees_of_freedom", 0) > 0,
+         8, "DSMC2D_Rotation.plt"),
+        (metadata.get("vibration", {}).get("enabled", False),
+         10, "DSMC2D_Vibration.plt"),
+    )
+    for enabled, column, legacy_name in modes:
+        if not enabled:
+            temperatures.append(None)
+            continue
+        if data.shape[1] == 12:
+            values = data[:, column]
+        else:
+            legacy_file = filename.with_name(legacy_name)
+            legacy = np.loadtxt(legacy_file, skiprows=2, ndmin=2)
+            if legacy.shape != (len(data), 4):
+                raise ValueError(f"Unexpected field dimensions in {legacy_file}")
+            if not np.array_equal(data[:, :2], legacy[:, :2]):
+                raise ValueError(f"Field coordinates do not match {legacy_file}")
+            values = legacy[:, 2]
+        temperatures.append(np.where((data[:, 2] > 0) & np.isfinite(values), values, np.nan))
+    return tuple(temperatures)
 
 
 def read_run_metadata(filename):

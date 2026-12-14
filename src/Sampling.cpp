@@ -1,10 +1,11 @@
 #include "Sampling.h"
 #include <iostream>
-#include <cstdio>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
+#include <ostream>
+#include <stdexcept>
 
 #include "SimulationState.h"
 #include "Boundary.h"
@@ -34,6 +35,66 @@ void Sampling () ///////////////////////////////////////////////////////////////
         }
 
 
+
+
+void WriteField(std::ostream &output, const std::vector<CELL> &globalField)
+{
+    if (globalField.size() != static_cast<size_t>(NX * NY))
+        throw std::invalid_argument("Global field size does not match NX * NY");
+
+    // Keep the original eight columns first, then append the internal-mode fields.
+    output << std::scientific << std::setprecision(10)
+           << "VARIABLES = \"X\" \"Y\" \"N\" \"Ux\" \"Uy\" "
+           << "\"Tx\" \"Ty\" \"T\" \"Trot\" \"Ttotal\" \"Tvib\" \"EVib\"\n"
+           << "ZONE I=" << NX << " J=" << NY << '\n';
+
+    for (int k = 0; k < NX; ++k)
+    {
+        for (int l = 0; l < NY; ++l)
+        {
+            const CELL &cell = globalField[k * NY + l];
+            const double x = X1 + (k + 0.5) * DX;
+            const double y = Y1 + (l + 0.5) * DY;
+            const double density = SampleStep > 0
+                ? Weight * cell.CountNP / (SampleStep * DV) : 0.0;
+
+            double velocity[3] = {};
+            double temperature[3] = {};
+            double meanRotation = 0.0;
+            double meanVibration = 0.0;
+            if (cell.CountNP > 0.0)
+            {
+                for (int axis = 0; axis < 3; ++axis)
+                {
+                    velocity[axis] = cell.CountV[axis] / cell.CountNP;
+                    temperature[axis] = MoleculeMass / BOLTZMANN_CONSTANT
+                        * (cell.CountVV[axis][axis] / cell.CountNP
+                           - velocity[axis] * velocity[axis]);
+                }
+                if (RotationalDOF > 0)
+                    meanRotation = cell.CountERot / cell.CountNP;
+                if (VibrationalMode)
+                    meanVibration = cell.CountEVib / cell.CountNP;
+            }
+
+            const double translationalTemperature =
+                (temperature[0] + temperature[1] + temperature[2]) / 3.0;
+            const double rotationalTemperature = RotationalDOF > 0
+                ? 2.0 * meanRotation / (RotationalDOF * BOLTZMANN_CONSTANT) : 0.0;
+            const double vibrationalTemperature = VibrationalTemperature(meanVibration);
+            const double thermalEnergy = 1.5 * BOLTZMANN_CONSTANT * translationalTemperature
+                                       + meanRotation + meanVibration;
+            const double totalTemperature = EquilibriumTemperature(thermalEnergy);
+
+            output << x << ' ' << y << ' ' << density << ' '
+                   << velocity[0] << ' ' << velocity[1] << ' '
+                   << temperature[0] << ' ' << temperature[1] << ' '
+                   << translationalTemperature << ' ' << rotationalTemperature << ' '
+                   << totalTemperature << ' ' << vibrationalTemperature << ' '
+                   << meanVibration << '\n';
+        }
+    }
+}
 
 
 void Printing(
@@ -77,204 +138,22 @@ void Printing(
         return;
     }
 
-    FILE *F =
-        fopen(
-            outputFile.string().c_str(),
-            "wt"
-        );
-
-
-    if (F == nullptr)
+    std::ofstream field(outputFile);
+    if (!field)
     {
-        std::cerr
-            << "ERROR: Could not open "
-            << outputFile.string() << '\n';
-
+        std::cerr << "ERROR: Could not open " << outputFile.string() << '\n';
         return;
     }
-
-
-    fprintf(
-        F,
-        "VARIABLES = "
-        "\"X\" \"Y\" \"N\" "
-        "\"Ux\" \"Uy\" "
-        "\"Tx\" \"Ty\" \"T\"\n"
-    );
-
-    fprintf(
-        F,
-        "ZONE I=%d J=%d\n",
-        NX,
-        NY
-    );
-
-
-    // =====================================================
-    // Write complete global field
-    // =====================================================
-
-    for (int k = 0; k < NX; k++)
-    {
-        for (int l = 0; l < NY; l++)
-        {
-            const CELL &cell =
-                GlobalField[
-                    k * NY + l
-                ];
-
-
-            double X =
-                X1 + (k + 0.5) * DX;
-
-            double Y =
-                Y1 + (l + 0.5) * DY;
-
-
-            double N = 0.0;
-
-            double U[3] =
-            {
-                0.0,
-                0.0,
-                0.0
-            };
-
-            double Txyz[3] =
-            {
-                0.0,
-                0.0,
-                0.0
-            };
-
-
-            // =================================================
-            // Number density
-            // =================================================
-
-            if (SampleStep > 0)
-            {
-                N =
-                    Weight
-                    * cell.CountNP
-                    / SampleStep
-                    / DV;
-            }
-
-
-            // =================================================
-            // Velocity and temperature
-            // =================================================
-
-            if (cell.CountNP > 0.0)
-            {
-                for (int m = 0; m < 3; m++)
-                {
-                    U[m] =
-                        cell.CountV[m]
-                        / cell.CountNP;
-
-
-                    Txyz[m] =
-                        MoleculeMass
-                        *
-                        (
-                            cell.CountVV[m][m]
-                            / cell.CountNP
-
-                            - U[m] * U[m]
-                        )
-                        /
-                        BOLTZMANN_CONSTANT;
-                }
-            }
-
-
-            double T =
-                (
-                    Txyz[0]
-                    + Txyz[1]
-                    + Txyz[2]
-                )
-                / 3.0;
-
-
-            fprintf(
-                F,
-
-                "%18.10e "
-                "%18.10e "
-                "%18.10e "
-                "%18.10e "
-                "%18.10e "
-                "%18.10e "
-                "%18.10e "
-                "%18.10e\n",
-
-                X,
-                Y,
-                N,
-                U[0],
-                U[1],
-                Txyz[0],
-                Txyz[1],
-                T
-            );
-        }
-    }
-
-
-    const bool fieldError = ferror(F) != 0;
-    if (fclose(F) != 0 || fieldError)
+    WriteField(field, GlobalField);
+    field.close();
+    if (!field)
     {
         std::cerr << "ERROR: Could not finish writing " << outputFile.string() << '\n';
         return;
     }
 
-    // Separate diagnostic preserves the existing eight-column field format.
-    std::ofstream rotation(outputDirectory / "DSMC2D_Rotation.plt");
-    std::ofstream vibration(outputDirectory / "DSMC2D_Vibration.plt");
-    vibration << std::scientific << std::setprecision(10)
-              << "VARIABLES = \"X\" \"Y\" \"Tvib\" \"EVib\"\n"
-              << "ZONE I=" << NX << " J=" << NY << '\n';
-    rotation << std::scientific << std::setprecision(10)
-             << "VARIABLES = \"X\" \"Y\" \"Trot\" \"Ttotal\"\n"
-             << "ZONE I=" << NX << " J=" << NY << '\n';
-    for (int k = 0; k < NX; ++k)
-        for (int l = 0; l < NY; ++l) {
-            const CELL &cell = GlobalField[k * NY + l];
-            double trot = 0.0, ttrans = 0.0, meanRotation = 0.0, meanVibration = 0.0;
-            if (cell.CountNP > 0.0) {
-                meanRotation = cell.CountERot / cell.CountNP;
-                meanVibration = cell.CountEVib / cell.CountNP;
-                if (RotationalDOF > 0)
-                    trot = 2.0 * cell.CountERot
-                           / (RotationalDOF * BOLTZMANN_CONSTANT * cell.CountNP);
-                for (int m = 0; m < 3; ++m) {
-                    const double u = cell.CountV[m] / cell.CountNP;
-                    ttrans += MoleculeMass * (cell.CountVV[m][m] / cell.CountNP - u*u)
-                              / (3.0 * BOLTZMANN_CONSTANT);
-                }
-            }
-            const double x = X1 + (k + 0.5)*DX;
-            const double y = Y1 + (l + 0.5)*DY;
-            const double thermalEnergy = 1.5 * BOLTZMANN_CONSTANT * ttrans
-                                         + meanRotation + meanVibration;
-            rotation << x << ' ' << y << ' ' << trot << ' '
-                     << EquilibriumTemperature(thermalEnergy)
-                     << '\n';
-            vibration << x << ' ' << y << ' ' << VibrationalTemperature(meanVibration)
-                      << ' ' << meanVibration << '\n';
-        }
-    vibration.close();
-    rotation.close();
-    if (!rotation) {
-        std::cerr << "ERROR: Could not write rotational field\n";
-        return;
-    }
-
     // Keep the plotting geometry with the field rather than duplicating it
-    // in Python settings. The field's two-line header remains unchanged.
+    // in Python settings. The field keeps its two-line header structure.
     const auto metadataFile = outputDirectory / "DSMC2D_Field.json";
     std::ofstream metadata(metadataFile);
     metadata << std::setprecision(17)

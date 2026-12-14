@@ -79,6 +79,19 @@ class ComparisonTests(unittest.TestCase):
             loaded = load_run(field.parent)
             np.testing.assert_array_equal(loaded["data"], self.run["data"])
 
+    def test_combined_field_preserves_translational_profiles(self):
+        with tempfile.TemporaryDirectory() as directory:
+            field = Path(directory) / "DSMC2D_Field.plt"
+            internal = np.tile([180, 190, 170, 1e-21], (len(self.run["data"]), 1))
+            data = np.column_stack((self.run["data"], internal))
+            np.savetxt(field, data, header="VARIABLES\nZONE", comments="")
+            field.with_suffix(".json").write_text(json.dumps(self.run["metadata"]))
+            loaded = load_run(field)
+            self.assertEqual(loaded["data"].shape[1], 12)
+            _, values, _ = extract_profile(loaded, "y", -4)
+            np.testing.assert_array_equal(values["temperature"], [200, 200, 200])
+            np.testing.assert_allclose(values["pressure"], 1e17 * 1.380662e-23 * 200)
+
     def test_sparta_profile_without_sidecar_preserves_density(self):
         with tempfile.TemporaryDirectory() as directory:
             field = Path(directory) / "sparta.plt"

@@ -175,7 +175,7 @@ void CheckParticleLifecycle()
     Check(std::abs(gamma - 1.4) < 1e-12, "Mach conversion must use the configured gamma=1.4");
     Weight = 1.0;
     NP = 0;
-    GenerateNewParticles(10, 10, 11, 11, 3000 / DZ, 0, 0, TFree, 0);
+    GenerateNewParticles(10, 10, 11, 11, 3000 / DZ, 0, 0, TFree);
     double energy = 0.0;
     for (int index = 0; index < NP; ++index) energy += P[index].EVib;
     Check(std::abs(energy / NP / MeanVibrationalEnergy(TFree) - 1.0) < 0.1,
@@ -221,7 +221,7 @@ void CheckParticleLifecycle()
 
     VibrationalMode = false;
     NP = 0;
-    GenerateNewParticles(10, 10, 11, 11, 3000 / DZ, 0, 0, TFree, 1);
+    GenerateNewParticles(10, 10, 11, 11, 3000 / DZ, 0, 0, TFree);
     for (int index = 0; index < NP; ++index)
         Check(P[index].EVib == 0, "Disabled vibration retained reused particle energy");
 }

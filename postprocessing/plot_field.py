@@ -1,4 +1,5 @@
-from plot_cli import parse_args, finish_figure, read_run_metadata
+from plot_cli import (parse_args, finish_figure, read_run_metadata,
+                      read_field_data, read_internal_temperatures)
 
 args = parse_args("Plot DSMC density, translational/rotational/vibrational temperature, pressure, and velocity fields.")
 
@@ -42,10 +43,7 @@ if "cll_accommodation" in metadata:
 # Read data
 # ============================================================
 
-data = np.loadtxt(
-    filename,
-    skiprows=2
-)
+data = read_field_data(filename)
 
 X  = data[:, 0]
 Y  = data[:, 1]
@@ -56,22 +54,7 @@ Tx = data[:, 5]
 Ty = data[:, 6]
 T  = data[:, 7]
 
-Trot = None
-if metadata.get("rotation", {}).get("degrees_of_freedom", 0) in (2, 3):
-    rotation_file = filename.with_name("DSMC2D_Rotation.plt")
-    if not rotation_file.is_file():
-        raise ValueError(f"Missing {rotation_file}; rotational output is required for this run.")
-    rotation = np.loadtxt(rotation_file, skiprows=2, ndmin=2)
-    if rotation.shape != (len(data), 4):
-        raise ValueError("Unexpected rotational output dimensions.")
-    if not np.array_equal(data[:, :2], rotation[:, :2]):
-        raise ValueError("Field and rotational output coordinates do not match.")
-    Trot = np.where((N > 0) & np.isfinite(rotation[:, 2]), rotation[:, 2], np.nan)
-
-Tvib = None
-if metadata.get("vibration", {}).get("enabled", False):
-    vibration = np.loadtxt(filename.with_name("DSMC2D_Vibration.plt"), skiprows=2, ndmin=2)
-    Tvib = np.where(N > 0, vibration[:, 2], np.nan)
+Trot, Tvib = read_internal_temperatures(filename, data, metadata)
 
 print(f"Number of points: {len(X)}")
 

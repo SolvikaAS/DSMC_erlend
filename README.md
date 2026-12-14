@@ -97,6 +97,29 @@ the time step, total particle count, and collision count every 100 steps.
 Errors identify the process where they occur. Each process uses a time-based random seed, so repeated
 runs need not produce identical results.
 
+### Open boundary particle injection
+
+All four outer faces are open to the specified freestream. Particles that leave
+are removed. Incoming particles are generated directly on each face; there are
+no external strips, ghost cells, or strip-width parameter.
+
+`src/Injection.cpp` calculates the incoming molecular flux from the freestream
+density, velocity, and temperature. For inward normal velocity `v`, the crossing
+distribution is proportional to `v` times the one-dimensional Maxwellian, with
+`v > 0`. The normal velocity uses this flux weighting; the tangential velocities
+and internal energies use the freestream temperature. A uniformly sampled arrival
+time determines how far the particle travels during the remaining time step.
+Injected particles use the same obstacle collision handling as existing particles.
+
+Only MPI ranks touching an outer face inject there, along their own portion of
+the face. Interior MPI faces transfer existing particles without injection.
+
+Periodic boundaries are not implemented. A periodic face must wrap particles to
+the opposite face and must not inject freestream particles or delete outgoing
+particles. Direct injection is an open boundary condition, so replacing the old
+strips alone does not make a face periodic; changing only MPI's `periods` flags
+would also be insufficient.
+
 ## Simulation settings
 
 Time, gas, and sampling settings are defined near the top of
@@ -253,20 +276,8 @@ and rotational wall accommodation. The `vibration` entry records whether the
 mode is enabled, its characteristic temperature, collision number, and wall
 accommodation.
 
-Each wall-model folder also contains `DSMC2D_Rotation.plt`, with two header lines
-and columns `X Y Trot Ttotal`. Here `Trot = 2*mean(ERot)/(RotationalDOF*kB)`
-and `Ttotal` is the equilibrium temperature with the same total thermal energy,
-including vibration. With vibration disabled,
-`Ttotal = (3*T + RotationalDOF*Trot)/(3 + RotationalDOF)`. Both temperatures
-are in kelvin. Empty cells use zero; `Trot` is zero when rotation is disabled.
-The existing field and plotting scripts continue to use translational `T`.
-
-`DSMC2D_Vibration.plt` has columns `X Y Tvib EVib`, where `EVib` is the cell's
-mean vibrational energy per molecule [J] and
-`Tvib = theta/log(1 + kB*theta/mean(EVib))`. The ground state corresponds to zero
-vibrational temperature. These files are written by new solver runs.
-
-The main `DSMC2D_Field.plt` file contains two header lines followed by these columns:
+`DSMC2D_Field.plt` contains all translational, rotational, and vibrational fields
+in one file. It has two header lines followed by these 12 columns, in order:
 
 | Column | Quantity | Unit |
 | --- | --- | --- |
@@ -275,6 +286,21 @@ The main `DSMC2D_Field.plt` file contains two header lines followed by these col
 | `Ux`, `Uy` | Mean velocity components | m/s |
 | `Tx`, `Ty` | Directional translational temperatures | K |
 | `T` | Mean translational temperature over all three velocity components | K |
+| `Trot` | Rotational temperature | K |
+| `Ttotal` | Equilibrium temperature with the same total thermal energy | K |
+| `Tvib` | Vibrational temperature | K |
+| `EVib` | Mean vibrational energy per molecule | J |
+
+`Trot = 2*mean(ERot)/(RotationalDOF*kB)`.
+`Tvib = theta/log(1 + kB*theta/EVib)`; the ground state has zero vibrational
+temperature. `Ttotal` includes translational, rotational, and vibrational energy.
+With vibration disabled,
+`Ttotal = (3*T + RotationalDOF*Trot)/(3 + RotationalDOF)`.
+Empty cells and disabled internal modes use zero for the corresponding fields.
+The first eight columns retain their previous meanings; pressure still uses
+translational `T`.
+
+New runs no longer write `DSMC2D_Rotation.plt` or `DSMC2D_Vibration.plt`.
 
 Field output is currently written only at the end of the run. `PrintPeriod` does
 not enable intermediate field files in the current time loop.
@@ -297,9 +323,10 @@ python postprocessing/plot_field.py
 
 For runs with active rotation, this also saves `dsmc_rotational_temperature.png`,
 showing rotational temperature in kelvin. Active vibration adds
-`dsmc_vibrational_temperature.png`. These use `DSMC2D_Rotation.plt` and
-`DSMC2D_Vibration.plt` beside the field file; all files and JSON metadata must be
-from the same run. The default run is selected by `WALL_MODEL` in
+`dsmc_vibrational_temperature.png`. These read `Trot` and `Tvib` directly from
+the combined field. Older eight-column runs still use `DSMC2D_Rotation.plt`
+and `DSMC2D_Vibration.plt` from the same run. Keep the JSON metadata beside the
+field file. The default run is selected by `WALL_MODEL` in
 `postprocessing/plot_cli.py`; pass another `DSMC2D_Field.plt` path to change it.
 
 Save temperature and pressure plots along the grid column closest to a chosen
@@ -364,7 +391,9 @@ The build includes checks for face and corner intersections, grazing trajectorie
 initial particle exclusion, flow-angle calculations, outgoing wall reflections,
 and Larsen–Borgnakke conservation, partition statistics, closed-gas equilibration,
 thermal rotation and vibration, quantum-level populations, wall accommodation,
-sampling, and MPI datatype transfers:
+sampling, and MPI datatype transfers. Boundary injection checks cover incoming
+flux, velocity distributions, arrival times, internal energies, obstacle impacts,
+and particle ownership with one and four MPI processes:
 
 ```bash
 ctest --test-dir build --output-on-failure

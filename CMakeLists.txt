@@ -13,6 +13,7 @@ add_library(dsmc_core STATIC
     src/Initialization.cpp
     src/Collision.cpp
     src/Boundary.cpp
+    src/Injection.cpp
     src/Geometry.cpp
     src/Sampling.cpp
     src/MPIManager.cpp
@@ -48,4 +49,13 @@ if(BUILD_TESTING)
     add_executable(cll_tests tests/CLLTests.cpp)
     target_link_libraries(cll_tests PRIVATE dsmc_core)
     add_test(NAME cll_scattering COMMAND cll_tests)
+    add_executable(field_output_tests tests/FieldOutputTests.cpp)
+    target_link_libraries(field_output_tests PRIVATE dsmc_core)
+    add_test(NAME combined_field_output COMMAND field_output_tests)
+    add_executable(injection_tests tests/InjectionTests.cpp)
+    target_link_libraries(injection_tests PRIVATE dsmc_core)
+    add_test(NAME boundary_particle_injection COMMAND injection_tests)
+    add_test(NAME boundary_particle_injection_mpi
+        COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 4 ${MPIEXEC_PREFLAGS}
+                $<TARGET_FILE:injection_tests> ${MPIEXEC_POSTFLAGS})
 endif()

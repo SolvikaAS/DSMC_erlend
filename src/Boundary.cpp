@@ -58,151 +58,62 @@ void vrand_MB (double *v, double m,double *u,double T){
 }
 
 
-void GenerateNewParticles (double X1, double Y1, double X2, double Y2,double Ngas,double Ugasx,
-			   double Ugasy,double Tgas, int MoveFlag){
-	double V = (X2-X1)*(Y2-Y1)*DZ;
-	double Nnew_avg = Ngas*V/Weight;
-	int Nnew;
-	if (Nnew_avg>20.0){
-		Nnew = int (Nnew_avg);
-		if (brng()<Nnew_avg-Nnew) Nnew++;
-	}
-	else {
-		Nnew = irand_Poisson (Nnew_avg);
-	}
-
-	if (NP + Nnew > MAX_PCL)
+void GenerateNewParticles(double minX, double minY, double maxX, double maxY,
+                          double numberDensity, double driftX, double driftY,
+                          double temperature)
+{
+    const double volume = (maxX - minX) * (maxY - minY) * DZ;
+    const double expectedCount = numberDensity * volume / Weight;
+    int count;
+    if (expectedCount > 20.0)
     {
-        std::cerr << "Rank " << MPIRank << ": Particle array capacity exceeded\n";
-        std::cerr << "NP = " << NP << '\n';
-        std::cerr << "Nnew = " << Nnew << '\n';
-        std::cerr << "MAX_PCL = " << MAX_PCL << '\n';
-        std::exit(1);
+        count = static_cast<int>(expectedCount);
+        if (brng() < expectedCount - count)
+            ++count;
+    }
+    else
+    {
+        count = irand_Poisson(expectedCount);
     }
 
-	double Ugas[3] = {Ugasx,Ugasy,0.0};
-	for (int i =NP; i<NP+Nnew;i++){
-		v2rand_uniform_rect(P[i].X[0],P[i].X[1],X1,X2,Y1,Y2);
-		vrand_MB (P[i].V,MoleculeMass,Ugas,Tgas);
-		P[i].ERot = SampleRotationalEnergy(Tgas);
-		P[i].EVib = SampleVibrationalEnergy(Tgas);
-		if (MoveFlag ==1){
-			P[i].X[0] += Dt*P[i].V[0];
-			P[i].X[1] += Dt*P[i].V[1];
-		}
-	}
-	NP +=Nnew;
+    if (NP + count > MAX_PCL)
+        throw std::runtime_error("Particle array capacity exceeded during initialization");
+
+    double drift[3] = {driftX, driftY, 0.0};
+    for (int i = NP; i < NP + count; ++i)
+    {
+        v2rand_uniform_rect(P[i].X[0], P[i].X[1], minX, maxX, minY, maxY);
+        vrand_MB(P[i].V, MoleculeMass, drift, temperature);
+        P[i].ERot = SampleRotationalEnergy(temperature);
+        P[i].EVib = SampleVibrationalEnergy(temperature);
+    }
+    NP += count;
 }
 
 void BoundaryConditions()
 {
-    // =============================================
-    // LEFT physical boundary
-    // =============================================
-
-    if (LeftRank == MPI_PROC_NULL)
-    {
-        GenerateNewParticles(
-            X1 - DL,
-            LocalY1,
-            X1,
-            LocalY2,
-            NFree,
-            UxFree,
-            UyFree,
-            TFree,
-            1
-        );
-    }
-
-
-    // =============================================
-    // RIGHT physical boundary
-    // =============================================
-
-    if (RightRank == MPI_PROC_NULL)
-    {
-        GenerateNewParticles(
-            X2,
-            LocalY1,
-            X2 + DL,
-            LocalY2,
-            NFree,
-            UxFree,
-            UyFree,
-            TFree,
-            1
-        );
-    }
-
-
-    // =============================================
-    // BOTTOM physical boundary
-    // =============================================
-
-    if (BottomRank == MPI_PROC_NULL)
-    {
-        GenerateNewParticles(
-            LocalX1,
-            Y1 - DL,
-            LocalX2,
-            Y1,
-            NFree,
-            UxFree,
-            UyFree,
-            TFree,
-            1
-        );
-    }
-
-
-    // =============================================
-    // TOP physical boundary
-    // =============================================
-
-    if (TopRank == MPI_PROC_NULL)
-    {
-        GenerateNewParticles(
-            LocalX1,
-            Y2,
-            LocalX2,
-            Y2 + DL,
-            NFree,
-            UxFree,
-            UyFree,
-            TFree,
-            1
-        );
-    }
-
-
-    // =============================================
-    // Remove particles which left the PHYSICAL
-    // simulation domain
-    // =============================================
-
+    // Open boundaries absorb particles which left during this time step.
+    // Remove them before injection so their array slots can be reused.
     for (int i = 0; i < NP;)
     {
-        if (
-            P[i].X[0] <= X1 ||
-            P[i].X[0] >= X2 ||
-            P[i].X[1] <= Y1 ||
-            P[i].X[1] >= Y2
-        )
-        {
-            if (i < NP - 1)
-            {
-                P[i] =
-                    P[NP - 1];
-            }
-
-            NP--;
-        }
+        const bool outside = P[i].X[0] <= X1 || P[i].X[0] >= X2
+                          || P[i].X[1] <= Y1 || P[i].X[1] >= Y2;
+        if (outside)
+            P[i] = P[--NP];
         else
-        {
-            i++;
-        }
+            ++i;
     }
+
+    // Only ranks on a physical boundary supply incoming freestream particles.
+    // Internal MPI faces transfer existing particles in ExchangeParticles().
+    if (LeftRank == MPI_PROC_NULL)
+        InjectParticlesAtBoundary(DomainFace::Left);
+    if (RightRank == MPI_PROC_NULL)
+        InjectParticlesAtBoundary(DomainFace::Right);
+    if (BottomRank == MPI_PROC_NULL)
+        InjectParticlesAtBoundary(DomainFace::Bottom);
+    if (TopRank == MPI_PROC_NULL)
+        InjectParticlesAtBoundary(DomainFace::Top);
 }
 
 void DiffuseScattering(
@@ -284,50 +195,53 @@ void CLLScattering(double *v, double m, double wallTemperature,
     v[2] = retainedTangent * incomingZ + zNoise;
 }
 
+void MoveParticle(PCL &particle, double duration)
+{
+    const double x0 = particle.X[0];
+    const double y0 = particle.X[1];
+    const double dx = duration * particle.V[0];
+    const double dy = duration * particle.V[1];
+    double tHit, normalX, normalY;
+
+    if (!IntersectBox(x0, y0, dx, dy, tHit, normalX, normalY))
+    {
+        particle.X[0] = x0 + dx;
+        particle.X[1] = y0 + dy;
+        return;
+    }
+
+    const double xHit = x0 + tHit * dx;
+    const double yHit = y0 + tHit * dy;
+    const double vxIn = particle.V[0];
+
+    switch (WallInteraction)
+    {
+        case WallModel::Specular:
+            SpecularScattering(particle.V, normalX, normalY);
+            break;
+        case WallModel::Diffuse:
+            DiffuseScattering(particle.V, MoleculeMass, Tw, normalX, normalY);
+            break;
+        case WallModel::CLL:
+            CLLScattering(particle.V, MoleculeMass, Tw, normalX, normalY,
+                          CLLNormalAccommodation, CLLTangentialAccommodation);
+            break;
+    }
+    RelaxRotationAtWall(particle, Tw, WallInteraction == WallModel::Specular);
+    RelaxVibrationAtWall(particle, Tw, WallInteraction == WallModel::Specular);
+    DragImpulseTotal += Weight * MoleculeMass * (vxIn - particle.V[0]);
+    ++DragCollisionCount;
+
+    // The outgoing normal velocity keeps the rest of the trajectory
+    // outside this convex box, including after a corner entry.
+    const double remainingTime = duration * (1.0 - tHit);
+    constexpr double epsilon = 1e-12;
+    particle.X[0] = xHit + remainingTime * particle.V[0] + epsilon * normalX;
+    particle.X[1] = yHit + remainingTime * particle.V[1] + epsilon * normalY;
+}
+
 void MoveParticles()
 {
     for (int i = 0; i < NP; ++i)
-    {
-        const double x0 = P[i].X[0];
-        const double y0 = P[i].X[1];
-        const double dx = Dt * P[i].V[0];
-        const double dy = Dt * P[i].V[1];
-        double tHit, normalX, normalY;
-
-        if (!IntersectBox(x0, y0, dx, dy, tHit, normalX, normalY))
-        {
-            P[i].X[0] = x0 + dx;
-            P[i].X[1] = y0 + dy;
-            continue;
-        }
-
-        const double xHit = x0 + tHit * dx;
-        const double yHit = y0 + tHit * dy;
-        const double vxIn = P[i].V[0];
-
-        switch (WallInteraction)
-        {
-            case WallModel::Specular:
-                SpecularScattering(P[i].V, normalX, normalY);
-                break;
-            case WallModel::Diffuse:
-                DiffuseScattering(P[i].V, MoleculeMass, Tw, normalX, normalY);
-                break;
-            case WallModel::CLL:
-                CLLScattering(P[i].V, MoleculeMass, Tw, normalX, normalY,
-                              CLLNormalAccommodation, CLLTangentialAccommodation);
-                break;
-        }
-        RelaxRotationAtWall(P[i], Tw, WallInteraction == WallModel::Specular);
-        RelaxVibrationAtWall(P[i], Tw, WallInteraction == WallModel::Specular);
-        DragImpulseTotal += Weight * MoleculeMass * (vxIn - P[i].V[0]);
-        ++DragCollisionCount;
-
-        // The outgoing normal velocity keeps the rest of the trajectory
-        // outside this convex box, including after a corner entry.
-        const double remainingTime = Dt * (1.0 - tHit);
-        constexpr double epsilon = 1e-12;
-        P[i].X[0] = xHit + remainingTime * P[i].V[0] + epsilon * normalX;
-        P[i].X[1] = yHit + remainingTime * P[i].V[1] + epsilon * normalY;
-    }
+        MoveParticle(P[i], Dt);
 }

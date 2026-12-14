@@ -128,11 +128,11 @@ int main(int argc,char **argv) {
     Check(std::abs(UFree*UFree/(MaFree*MaFree*BOLTZMANN_CONSTANT*TFree/MoleculeMass)-1.4)<1e-12,
           "Molecular Mach conversion must use gamma=7/5");
     NP=0;Weight=1;
-    GenerateNewParticles(10,10,11,11,300/DZ,0,0,TFree,0);
+    GenerateNewParticles(10,10,11,11,300/DZ,0,0,TFree);
     Check(NP==300,"Unexpected test initialization count");
     for(int i=0;i<NP;++i) Check(P[i].ERot>0,"New molecule lacks rotational energy");
     RotationalDOF=0;NP=0;
-    GenerateNewParticles(10,10,11,11,300/DZ,0,0,TFree,1);
+    GenerateNewParticles(10,10,11,11,300/DZ,0,0,TFree);
     for(int i=0;i<NP;++i) Check(P[i].ERot==0,"Reused monatomic slot retained rotation");
     RotationalDOF=2;
 

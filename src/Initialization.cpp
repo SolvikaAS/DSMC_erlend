@@ -316,8 +316,7 @@ void InitialConditions()
         NFree,
         UxFree,
         UyFree,
-        TFree,
-        0
+        TFree
     );
 
     RemoveParticlesInsideBox();
