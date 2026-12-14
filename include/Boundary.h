@@ -18,6 +18,8 @@ enum class DomainFace { Left, Right, Bottom, Top };
 
 // Add the incoming freestream flux through this rank's portion of an open face.
 void InjectParticlesAtBoundary(DomainFace face);
+// Wrap periodic coordinates; return false if the particle left an open face.
+bool ApplyDomainBoundaries(PCL &particle);
 void BoundaryConditions();
 void DiffuseScattering(double *v, double m, double Tw, double Nx, double Ny);
 // Stationary wall with an outward unit normal: reverse normal velocity only.

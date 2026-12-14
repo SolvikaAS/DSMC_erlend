@@ -275,6 +275,8 @@ if (MPIRank == 0)
     std::cout << "-----------------------------\n";
     std::cout << "Box size    = " << BoxWidth << " x " << BoxHeight << " m\n";
     std::cout << "Wall model  = " << WallModelName() << '\n';
+    std::cout << "Boundaries  = x: " << (PeriodicX ? "periodic" : "open")
+              << ", y: " << (PeriodicY ? "periodic" : "open") << '\n';
     std::cout << "Rotation DOF = " << RotationalDOF << '\n';
     if (RotationalDOF > 0)
         std::cout << "LB pair Z   = " << RotationalCollisionNumber << '\n';

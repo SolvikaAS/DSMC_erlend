@@ -26,11 +26,24 @@ ArgumentResult ParseArguments(int argc, char **argv)
         if (option == "--help" || option == "-h")
         {
             if (MPIRank == 0)
-                std::cout << "Usage: dsmc [--angle-of-attack DEGREES]\n"
+                std::cout << "Usage: dsmc [--angle-of-attack DEGREES] [--periodic-x] [--periodic-y]\n"
                           << "  --angle-of-attack, --aoa  Flow angle in [-180, 180] degrees\n"
                           << "  Positive angles tilt the flow toward negative y.\n"
-                          << "  The box remains aligned with the x/y axes.\n";
+                          << "  The box remains aligned with the x/y axes.\n"
+                          << "  --periodic-x  Wrap particles across the left/right faces\n"
+                          << "  --periodic-y  Wrap particles across the bottom/top faces\n"
+                          << "  Unselected axes remain open to freestream injection.\n";
             return ArgumentResult::Help;
+        }
+        if (option == "--periodic-x")
+        {
+            PeriodicX = true;
+            continue;
+        }
+        if (option == "--periodic-y")
+        {
+            PeriodicY = true;
+            continue;
         }
         if (option != "--angle-of-attack" && option != "--aoa")
         {

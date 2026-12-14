@@ -48,6 +48,17 @@ Or run with four processes:
 mpiexec -n 4 ./build/dsmc
 ```
 
+Recreate the archived 200 K diffuse-wall comparison with the current solver:
+
+```bash
+mpiexec -n 4 ./build/dsmc_diffuse
+```
+
+This target uses `setups/diffuse.cpp`: a monatomic gas with molar mass 0.040 kg/mol,
+gamma = 5/3, a 300 K diffuse wall, and 100,000 time steps. It writes the combined
+field to `results/diffuse/`. The `dsmc` target retains the settings in the solver
+source files.
+
 Set the angle of attack in degrees without rebuilding:
 
 ```bash
@@ -99,8 +110,8 @@ runs need not produce identical results.
 
 ### Open boundary particle injection
 
-All four outer faces are open to the specified freestream. Particles that leave
-are removed. Incoming particles are generated directly on each face; there are
+By default, all four outer faces are open to the specified freestream. Particles
+that leave an open face are removed. Incoming particles are generated directly on each face; there are
 no external strips, ghost cells, or strip-width parameter.
 
 `src/Injection.cpp` calculates the incoming molecular flux from the freestream
@@ -114,19 +125,42 @@ Injected particles use the same obstacle collision handling as existing particle
 Only MPI ranks touching an outer face inject there, along their own portion of
 the face. Interior MPI faces transfer existing particles without injection.
 
-Periodic boundaries are not implemented. A periodic face must wrap particles to
-the opposite face and must not inject freestream particles or delete outgoing
-particles. Direct injection is an open boundary condition, so replacing the old
-strips alone does not make a face periodic; changing only MPI's `periods` flags
-would also be insufficient.
+### Periodic boundaries
+
+Enable periodicity independently for each axis:
+
+```bash
+# Left/right wrap; bottom/top remain open.
+mpiexec -n 4 ./build/dsmc --periodic-x
+
+# Both axes wrap; no freestream injection or particle deletion.
+mpiexec -n 4 ./build/dsmc --periodic-x --periodic-y
+```
+
+`--periodic-y` alone wraps the bottom/top pair. These flags also work with
+`dsmc_diffuse`. The defaults `PeriodicX = false` and `PeriodicY = false` are in
+`src/Geometry.cpp` and can be set by a setup before calling `RunSimulation`.
+
+A periodic pair wraps a particle to the opposite face without changing velocity,
+rotation, or vibration. The remaining trajectory continues after each crossing,
+including any subsequent obstacle impact. Multiple crossings and simultaneous
+corner crossings are supported. Fully periodic motion conserves particle count;
+open axes still absorb exiting particles and inject the incoming freestream.
+
+The MPI Cartesian topology uses the same periodic axes, and wrapped particles
+are transferred to their owning rank before collision indexing. The output JSON
+records the selected axes in `boundaries`, for example
+`{"x": "periodic", "y": "open"}`. Periodic geometry repeats the box in the adjacent
+domains; it remains present unless the setup changes the obstacle geometry.
+
 
 ## Simulation settings
 
 Time, gas, and sampling settings are defined near the top of
 `src/Initialization.cpp`. Domain bounds, grid dimensions, and obstacle geometry
 are defined in `src/Geometry.cpp`. Edit these settings and rebuild to change the
-simulation. The flow angle can also be set with `--angle-of-attack`; other
-parameters currently require editing the source.
+simulation. The flow angle can also be set with `--angle-of-attack`, and periodic axes with
+`--periodic-x` / `--periodic-y`; other parameters currently require editing the source.
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
@@ -137,6 +171,7 @@ parameters currently require editing the source.
 | `NX`, `NY` | `100`, `100` | Global grid dimensions |
 | `X1`, `X2`, `Y1`, `Y2` | `-20`, `20`, `-20`, `20` m | Domain bounds |
 | `DZ` | `0.1` m | Thickness used to calculate cell volume |
+| `PeriodicX`, `PeriodicY` | `false`, `false` | Wrap the selected axis instead of using open boundaries |
 | `NPCFree` | `10` | Target freestream simulation particles per cell |
 | `MaFree`, `NFree`, `TFree` | `4`, `1e17` m⁻³, `3000` K | Freestream Mach number, number density, and temperature |
 | `HeatCapacityRatio` | `1.4` | Gamma used for the Mach-to-speed conversion |
@@ -336,36 +371,39 @@ Save temperature and pressure plots along the grid column closest to a chosen
 python postprocessing/plot_x.py --x -5
 ```
 
-Compare the saved CLL cases with SPARTA at 200 K and 3000 K:
+Compare the recreated diffuse run with its saved SPARTA profile:
 
 ```bash
 python postprocessing/compare_runs.py
 ```
 
-The script pairs `results/cll_200K/DSMC2D_Field.plt` with
-`sparta_results/sparta_y_x_-5_larsen.plt`. The 3000 K panel compares
-`results/cll_3000K_vibration_on/` and `results/cll_3000K_vibration_off/`
-against `sparta_results/sparta_y_x_-5_3000k.plt`. These are snapshots of
-100,000-step CLL runs; the 3000 K cases both use gamma = 1.4 and the same
-4466 m/s inlet speed, with rotation enabled.
-The latest run remains in `results/cll/`.
+The defaults compare `results/diffuse/DSMC2D_Field.plt` with
+`sparta_results/sparta_y_x_-5_diffuse.plt` along y at x = -5 m. A four-panel figure
+shows number density, translational temperature, pressure, and in-plane speed.
+The script also saves paired profile samples as CSV and relative L2 errors and
+mean biases as JSON in `results/plots/comparison/`.
 
-Each temperature, pressure, density, and speed figure shows two panels with
-separate vertical scales. Solid blue lines are DSMC with vibration enabled,
-green dash-dot lines are DSMC with vibration disabled, and dashed orange lines
-are SPARTA. Plots are saved in `results/plots/comparison/`. The legend identifies
-the internal-energy setting for each DSMC run.
-Change `PROFILE_AXIS` and `PROFILE_POSITION` near the top of `compare_runs.py`
-to choose the line. The default is a vertical profile at x = -5 m
-(`PROFILE_AXIS = "y"`, `PROFILE_POSITION = -5`).
+Choose different saved files or a different profile explicitly:
+
+```bash
+python postprocessing/compare_runs.py --dsmc results/diffuse \
+  --sparta sparta_results/sparta_y_x_-5_diffuse.plt --axis y --position -5
+```
+
+Both profiles must sample the same physical line and coordinates. Error metrics
+use finite paired samples without rescaling. The relative L2 error is
+`100 * norm(DSMC - SPARTA) / norm(SPARTA)`; mean bias is
+`100 * mean(DSMC - SPARTA) / mean(SPARTA)`.
 
 For single-field plots, select `WALL_MODEL = "specular"`, `"diffuse"`, or `"cll"` near
-the top of `postprocessing/plot_cli.py`. No path arguments are needed.
+the top of `postprocessing/plot_cli.py`, or pass the field path explicitly:
 
-The other SPARTA exports remain in `sparta_results/`. Edit `COMPARISON_CASES`
-in `compare_runs.py` to change the temperatures or files being compared. SPARTA exports
-must have the same eight field columns listed above, in SI units, and two header
-lines. Replace a file with a new SPARTA export to update the reference.
+```bash
+python postprocessing/plot_field.py results/diffuse/DSMC2D_Field.plt
+```
+
+The other SPARTA exports remain in `sparta_results/`. SPARTA profiles use the
+original eight field columns in SI units and two header lines.
 
 SPARTA values are plotted without density rescaling. Its export has no simulation
 metadata, so match freestream density, geometry, angle, wall model, and sampling
@@ -393,7 +431,9 @@ and Larsen–Borgnakke conservation, partition statistics, closed-gas equilibrat
 thermal rotation and vibration, quantum-level populations, wall accommodation,
 sampling, and MPI datatype transfers. Boundary injection checks cover incoming
 flux, velocity distributions, arrival times, internal energies, obstacle impacts,
-and particle ownership with one and four MPI processes:
+and particle ownership with one and four MPI processes. Periodic checks cover
+corner crossings, multiple wraps, mixed open/periodic faces, obstacle impacts after
+wrapping, and conservation through MPI transfers:
 
 ```bash
 ctest --test-dir build --output-on-failure

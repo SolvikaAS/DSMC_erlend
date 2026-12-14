@@ -118,13 +118,13 @@ void SetupMPIDomain()
 
 
     // ---------------------------------------------
-    // Non-periodic domain
+    // Match the communicator topology to the physical boundary conditions.
     // ---------------------------------------------
 
     int periods[2] =
     {
-        0,  // x not periodic
-        0   // y not periodic
+        PeriodicX ? 1 : 0,
+        PeriodicY ? 1 : 0
     };
 
 

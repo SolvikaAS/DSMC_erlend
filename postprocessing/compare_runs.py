@@ -1,5 +1,6 @@
-"""Compare DSMC CLL and SPARTA profiles at 200 K and 3000 K."""
+"""Compare a saved DSMC profile with a SPARTA export."""
 
+import argparse
 import json
 from pathlib import Path
 
@@ -8,18 +9,9 @@ import numpy as np
 from plot_cli import read_field_data, save_figure
 
 
-# Change these settings here; no command-line options are needed.
-PROFILE_AXIS = "y"       # "x": along x at fixed y; "y": along y at fixed x.
-PROFILE_POSITION = -5   # Fixed coordinate in metres.
 RESULTS_DIRECTORY = Path(__file__).resolve().parents[1] / "results"
-OUTPUT_DIRECTORY = RESULTS_DIRECTORY / "plots" / "comparison"
 SPARTA_DIRECTORY = RESULTS_DIRECTORY.parent / "sparta_results"
-COMPARISON_CASES = {
-    200: ([RESULTS_DIRECTORY / "cll_200K"], SPARTA_DIRECTORY / "sparta_y_x_-5_larsen.plt"),
-    3000: ([RESULTS_DIRECTORY / "cll_3000K_vibration_on",
-            RESULTS_DIRECTORY / "cll_3000K_vibration_off"],
-           SPARTA_DIRECTORY / "sparta_y_x_-5_3000k.plt"),
-}
+
 
 
 def resolve_field(path):
@@ -69,7 +61,7 @@ def load_sparta(path, wall_model="diffuse"):
 
 
 def check_settings(first, second):
-    for key in ("obstacle", "angle_of_attack_degrees", "freestream", "grid",
+    for key in ("obstacle", "boundaries", "angle_of_attack_degrees", "freestream", "grid",
                 "sampling", "collision_model", "wall_temperature", "rotation", "vibration"):
         a = first["metadata"].get(key)
         b = second["metadata"].get(key)
@@ -111,31 +103,48 @@ def extract_profile(run, axis, target):
     return line[:, varying_column], values, actual
 
 
+def profile_metrics(dsmc, reference):
+    """Compare finite paired samples without rescaling either profile."""
+    valid = np.isfinite(dsmc) & np.isfinite(reference)
+    if not valid.any():
+        raise ValueError("No matching finite samples for comparison")
+    difference = dsmc[valid] - reference[valid]
+    norm = np.linalg.norm(reference[valid])
+    mean = np.mean(reference[valid])
+    if norm == 0 or mean == 0:
+        raise ValueError("Cannot normalize error against a zero reference profile")
+    return {
+        "samples": int(valid.sum()),
+        "relative_l2_percent": float(100 * np.linalg.norm(difference) / norm),
+        "mean_bias_percent": float(100 * np.mean(difference) / mean),
+    }
+
+
 def main():
-    axis = PROFILE_AXIS
-    target = PROFILE_POSITION
-    if axis not in ("x", "y") or not np.isfinite(target):
-        raise SystemExit("Set PROFILE_AXIS to x or y and PROFILE_POSITION to a finite coordinate.")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--dsmc", type=Path, default=RESULTS_DIRECTORY / "diffuse")
+    parser.add_argument("--sparta", type=Path, default=SPARTA_DIRECTORY / "sparta_y_x_-5_diffuse.plt")
+    parser.add_argument("--axis", choices=("x", "y"), default="y")
+    parser.add_argument("--position", type=float, default=-5.0, help="Fixed coordinate in metres")
+    parser.add_argument("--output-dir", type=Path, default=RESULTS_DIRECTORY / "plots/comparison")
+    args = parser.parse_args()
+    if not np.isfinite(args.position):
+        parser.error("--position must be finite")
+
     try:
-        runs = []
-        for temperature, (dsmc_paths, sparta_path) in COMPARISON_CASES.items():
-            case_runs = []
-            for path in dsmc_paths:
-                dsmc = load_run(path)
-                vibration = dsmc["metadata"].get("vibration", {}).get("enabled", False)
-                mode = "on" if vibration else "off"
-                model = dsmc["metadata"]["wall_model"].upper()
-                dsmc["label"] = f"DSMC {model} (vibration {mode})"
-                case_runs.append(dsmc)
-            sparta = load_sparta(sparta_path, "larsen")
-            case_runs.append(sparta)
-            for run in case_runs:
-                run["case_temperature"] = temperature
-                runs.append(run)
-        profiles = [extract_profile(run, axis, target) for run in runs]
-        if not all(np.isclose(profiles[0][2], profile[2], rtol=0, atol=1e-10)
-                   for profile in profiles[1:]):
-            raise ValueError("The runs select different grid lines; choose runs with matching grids")
+        dsmc = load_run(args.dsmc)
+        model = dsmc["metadata"].get("wall_model", "diffuse")
+        reference = load_sparta(args.sparta, model)
+        coordinates, dsmc_values, actual = extract_profile(dsmc, args.axis, args.position)
+        reference_coordinates, reference_values, reference_actual = extract_profile(
+            reference, args.axis, args.position)
+        if not np.isclose(actual, reference_actual, rtol=0, atol=1e-10):
+            raise ValueError("DSMC and SPARTA select different grid lines")
+        if coordinates.shape != reference_coordinates.shape or not np.allclose(
+                coordinates, reference_coordinates, rtol=0, atol=1e-10):
+            raise ValueError("DSMC and SPARTA profile sample coordinates do not match")
+        metrics = {name: profile_metrics(dsmc_values[name], reference_values[name])
+                   for name in dsmc_values}
     except (ValueError, OSError, KeyError) as error:
         raise SystemExit(str(error)) from error
 
@@ -143,42 +152,47 @@ def main():
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
 
-    OUTPUT_DIRECTORY.mkdir(parents=True, exist_ok=True)
-    fixed_axis = "y" if axis == "x" else "x"
-    actual = profiles[0][2]
-    print(f"Requested {fixed_axis} = {target:g} m; using {fixed_axis} = {actual:g} m")
-    for run in runs:
-        label = run_label(run)
-        print(f"{run['case_temperature']} K — {label}: {run['path']}")
+    args.output_dir.mkdir(parents=True, exist_ok=True)
+    fixed_axis = "y" if args.axis == "x" else "x"
     quantities = {
-        "temperature": ("Temperature", "K"),
-        "pressure": ("Pressure", "Pa"),
         "density": ("Number density", "m⁻³"),
+        "temperature": ("Translational temperature", "K"),
+        "pressure": ("Pressure", "Pa"),
         "speed": ("In-plane speed", "m/s"),
     }
-    for quantity, (title, unit) in quantities.items():
-        fig, axes = plt.subplots(1, len(COMPARISON_CASES), figsize=(14, 5),
-                                 sharex=True, squeeze=False)
-        for ax, temperature in zip(axes[0], COMPARISON_CASES):
-            for run, (coordinates, values, _) in zip(runs, profiles):
-                if run["case_temperature"] != temperature:
-                    continue
-                reference = run.get("reference", False)
-                vibration = run["metadata"].get("vibration", {}).get("enabled", False)
-                color = "tab:blue" if vibration else "tab:green"
-                style = "-" if vibration else "-."
-                if reference:
-                    color, style = "tab:orange", "--"
-                ax.plot(coordinates, values[quantity], label=run_label(run),
-                        color=color, linestyle=style)
-            ax.set_xlabel(f"{axis} [m]")
-            ax.set_ylabel(f"{title} [{unit}]")
-            ax.set_title(f"Freestream temperature: {temperature} K")
-            ax.grid(alpha=0.3)
-            ax.legend()
-        fig.suptitle(f"{title} comparison at {fixed_axis} = {actual:.3f} m")
-        fig.tight_layout()
-        save_figure(fig, OUTPUT_DIRECTORY, f"compare_{quantity}_along_{axis}_{fixed_axis}_{actual:.3f}")
+    fig, axes = plt.subplots(2, 2, figsize=(12, 8), layout="constrained")
+    for ax, (name, (title, unit)) in zip(axes.flat, quantities.items()):
+        ax.plot(coordinates, dsmc_values[name], label=f"DSMC ({run_label(dsmc)})", color="tab:blue")
+        ax.plot(coordinates, reference_values[name], label=run_label(reference),
+                color="tab:orange", linestyle="--")
+        ax.set(xlabel=f"{args.axis} [m]", ylabel=f"{title} [{unit}]",
+               title=f"{title} · relative L2 error {metrics[name]['relative_l2_percent']:.2f}%")
+        ax.grid(alpha=0.25)
+        ax.legend()
+    temperature = dsmc["metadata"].get("freestream", {}).get("temperature")
+    fig.suptitle(f"{model.capitalize()} wall · DSMC versus SPARTA at {fixed_axis} = {actual:g} m"
+                 + (f" · freestream {temperature:g} K" if temperature is not None else ""))
+    stem = f"{model}_vs_sparta_{fixed_axis}_{actual:.3f}"
+    save_figure(fig, args.output_dir, stem)
+
+    summary = {
+        "dsmc": str(dsmc["path"]), "sparta": str(reference["path"]),
+        "profile_axis": args.axis, "fixed_coordinate": actual,
+        "metrics": metrics,
+        "reference_settings": "SPARTA export has no setup metadata; archived DSMC settings were restored.",
+    }
+    (args.output_dir / f"{stem}_metrics.json").write_text(json.dumps(summary, indent=2) + "\n")
+    columns = [coordinates]
+    names = [args.axis]
+    for name in quantities:
+        columns.extend((dsmc_values[name], reference_values[name]))
+        names.extend((f"dsmc_{name}", f"sparta_{name}"))
+    np.savetxt(args.output_dir / f"{stem}_profiles.csv", np.column_stack(columns),
+               delimiter=",", header=",".join(names), comments="")
+    print(f"Matched {len(coordinates)} samples at {fixed_axis} = {actual:g} m")
+    for name, values in metrics.items():
+        print(f"{name}: relative L2 = {values['relative_l2_percent']:.2f}%, "
+              f"mean bias = {values['mean_bias_percent']:+.2f}%")
 
 
 if __name__ == "__main__":

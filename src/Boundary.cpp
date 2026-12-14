@@ -1,4 +1,5 @@
 #include "Boundary.h"
+#include <algorithm>
 #include <iostream>
 #include <cstdlib>
 #include <cmath>
@@ -25,6 +26,22 @@ const char *WallModelName()
 }
 
 namespace {
+double WrapCoordinate(double position, double lower, double upper)
+{
+    if (position >= lower && position < upper)
+        return position;
+
+    // Modulo handles overshoots of any number of domain lengths.
+    const double length = upper - lower;
+    double offset = std::fmod(position - lower, length);
+    if (offset < 0.0)
+        offset += length;
+    const double wrapped = lower + offset;
+    // Rounding can produce upper for a tiny negative overshoot; upper == lower
+    // on the periodic domain, and ownership always uses [lower, upper).
+    return wrapped < upper ? wrapped : lower;
+}
+
 void SampleGaussianPair(double variance, double &first, double &second)
 {
     if (variance == 0.0)
@@ -90,15 +107,28 @@ void GenerateNewParticles(double minX, double minY, double maxX, double maxY,
     NP += count;
 }
 
+bool ApplyDomainBoundaries(PCL &particle)
+{
+    if (PeriodicX)
+        particle.X[0] = WrapCoordinate(particle.X[0], X1, X2);
+    else if (particle.X[0] <= X1 || particle.X[0] >= X2)
+        return false;
+
+    if (PeriodicY)
+        particle.X[1] = WrapCoordinate(particle.X[1], Y1, Y2);
+    else if (particle.X[1] <= Y1 || particle.X[1] >= Y2)
+        return false;
+
+    return true;
+}
+
 void BoundaryConditions()
 {
-    // Open boundaries absorb particles which left during this time step.
-    // Remove them before injection so their array slots can be reused.
+    // Periodic faces wrap particles without changing velocity or internal energy.
+    // Open faces absorb outgoing particles; reuse their slots for new arrivals.
     for (int i = 0; i < NP;)
     {
-        const bool outside = P[i].X[0] <= X1 || P[i].X[0] >= X2
-                          || P[i].X[1] <= Y1 || P[i].X[1] >= Y2;
-        if (outside)
+        if (!ApplyDomainBoundaries(P[i]))
             P[i] = P[--NP];
         else
             ++i;
@@ -106,13 +136,13 @@ void BoundaryConditions()
 
     // Only ranks on a physical boundary supply incoming freestream particles.
     // Internal MPI faces transfer existing particles in ExchangeParticles().
-    if (LeftRank == MPI_PROC_NULL)
+    if (!PeriodicX && LeftRank == MPI_PROC_NULL)
         InjectParticlesAtBoundary(DomainFace::Left);
-    if (RightRank == MPI_PROC_NULL)
+    if (!PeriodicX && RightRank == MPI_PROC_NULL)
         InjectParticlesAtBoundary(DomainFace::Right);
-    if (BottomRank == MPI_PROC_NULL)
+    if (!PeriodicY && BottomRank == MPI_PROC_NULL)
         InjectParticlesAtBoundary(DomainFace::Bottom);
-    if (TopRank == MPI_PROC_NULL)
+    if (!PeriodicY && TopRank == MPI_PROC_NULL)
         InjectParticlesAtBoundary(DomainFace::Top);
 }
 
@@ -197,47 +227,79 @@ void CLLScattering(double *v, double m, double wallTemperature,
 
 void MoveParticle(PCL &particle, double duration)
 {
-    const double x0 = particle.X[0];
-    const double y0 = particle.X[1];
-    const double dx = duration * particle.V[0];
-    const double dy = duration * particle.V[1];
-    double tHit, normalX, normalY;
+    const bool periodic[2] = {PeriodicX, PeriodicY};
+    const double lower[2] = {X1, Y1};
+    const double upper[2] = {X2, Y2};
+    double remainingTime = duration;
 
-    if (!IntersectBox(x0, y0, dx, dy, tHit, normalX, normalY))
+    while (remainingTime > 0.0)
     {
-        particle.X[0] = x0 + dx;
-        particle.X[1] = y0 + dy;
-        return;
+        // Follow the path up to the next periodic edge, or the end of the step.
+        double flightTime = remainingTime;
+        int crossingAxis = -1;
+        for (int axis = 0; axis < 2; ++axis)
+        {
+            if (!periodic[axis] || particle.V[axis] == 0.0)
+                continue;
+            const double edge = particle.V[axis] > 0.0 ? upper[axis] : lower[axis];
+            // A simultaneous corner crossing may round just beyond the second
+            // edge. Treat that as an immediate crossing on the next iteration.
+            const double crossingTime = std::max(0.0, (edge - particle.X[axis]) / particle.V[axis]);
+            if (crossingTime <= flightTime)
+            {
+                flightTime = crossingTime;
+                crossingAxis = axis;
+            }
+        }
+
+        const double dx = flightTime * particle.V[0];
+        const double dy = flightTime * particle.V[1];
+        double hitFraction, normalX, normalY;
+        if (IntersectBox(particle.X[0], particle.X[1], dx, dy,
+                         hitFraction, normalX, normalY))
+        {
+            // A wall impact happens before the edge crossing. Scatter, then
+            // recompute the next crossing using the new velocity.
+            particle.X[0] += hitFraction * dx;
+            particle.X[1] += hitFraction * dy;
+            remainingTime -= hitFraction * flightTime;
+            const double incomingXVelocity = particle.V[0];
+            switch (WallInteraction)
+            {
+                case WallModel::Specular:
+                    SpecularScattering(particle.V, normalX, normalY);
+                    break;
+                case WallModel::Diffuse:
+                    DiffuseScattering(particle.V, MoleculeMass, Tw, normalX, normalY);
+                    break;
+                case WallModel::CLL:
+                    CLLScattering(particle.V, MoleculeMass, Tw, normalX, normalY,
+                                  CLLNormalAccommodation, CLLTangentialAccommodation);
+                    break;
+            }
+            RelaxRotationAtWall(particle, Tw, WallInteraction == WallModel::Specular);
+            RelaxVibrationAtWall(particle, Tw, WallInteraction == WallModel::Specular);
+            DragImpulseTotal += Weight * MoleculeMass * (incomingXVelocity - particle.V[0]);
+            ++DragCollisionCount;
+            constexpr double epsilon = 1e-12;
+            particle.X[0] += epsilon * normalX;
+            particle.X[1] += epsilon * normalY;
+            continue;
+        }
+
+        particle.X[0] += dx;
+        particle.X[1] += dy;
+        remainingTime -= flightTime;
+        if (crossingAxis < 0)
+            break;
+
+        // Reappear on the opposite face and continue the remaining trajectory.
+        particle.X[crossingAxis] = particle.V[crossingAxis] > 0.0
+            ? lower[crossingAxis] : upper[crossingAxis];
     }
 
-    const double xHit = x0 + tHit * dx;
-    const double yHit = y0 + tHit * dy;
-    const double vxIn = particle.V[0];
-
-    switch (WallInteraction)
-    {
-        case WallModel::Specular:
-            SpecularScattering(particle.V, normalX, normalY);
-            break;
-        case WallModel::Diffuse:
-            DiffuseScattering(particle.V, MoleculeMass, Tw, normalX, normalY);
-            break;
-        case WallModel::CLL:
-            CLLScattering(particle.V, MoleculeMass, Tw, normalX, normalY,
-                          CLLNormalAccommodation, CLLTangentialAccommodation);
-            break;
-    }
-    RelaxRotationAtWall(particle, Tw, WallInteraction == WallModel::Specular);
-    RelaxVibrationAtWall(particle, Tw, WallInteraction == WallModel::Specular);
-    DragImpulseTotal += Weight * MoleculeMass * (vxIn - particle.V[0]);
-    ++DragCollisionCount;
-
-    // The outgoing normal velocity keeps the rest of the trajectory
-    // outside this convex box, including after a corner entry.
-    const double remainingTime = duration * (1.0 - tHit);
-    constexpr double epsilon = 1e-12;
-    particle.X[0] = xHit + remainingTime * particle.V[0] + epsilon * normalX;
-    particle.X[1] = yHit + remainingTime * particle.V[1] + epsilon * normalY;
+    // An exact upper-face landing must be canonical before MPI ownership checks.
+    ApplyDomainBoundaries(particle);
 }
 
 void MoveParticles()

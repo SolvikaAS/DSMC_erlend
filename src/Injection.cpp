@@ -87,6 +87,10 @@ InjectionFace GetInjectionFace(DomainFace face)
 
 void InjectParticlesAtBoundary(DomainFace face)
 {
+    const bool xFace = face == DomainFace::Left || face == DomainFace::Right;
+    if ((xFace && PeriodicX) || (!xFace && PeriodicY))
+        return;
+
     const InjectionFace boundary = GetInjectionFace(face);
     const int normalAxis = boundary.normalAxis;
     const int tangentAxis = 1 - normalAxis;
@@ -132,8 +136,8 @@ void InjectParticlesAtBoundary(DomainFace face)
         MoveParticle(particle, remainingTime);
 
         // A particle can enter one face and leave another in the same step.
-        if (particle.X[0] <= X1 || particle.X[0] >= X2
-            || particle.X[1] <= Y1 || particle.X[1] >= Y2)
+        // Tangential motion may cross a periodic edge during the same step.
+        if (!ApplyDomainBoundaries(particle))
             continue;
 
         if (NP == MAX_PCL)

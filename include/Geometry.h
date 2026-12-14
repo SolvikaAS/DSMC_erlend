@@ -5,6 +5,7 @@ extern double X1, X2;
 extern double Y1, Y2;
 extern double DZ;
 extern int NX, NY;
+extern bool PeriodicX, PeriodicY;
 extern double BoxX, BoxY, BoxWidth, BoxHeight;
 extern double DX, DY;
 extern double DV;

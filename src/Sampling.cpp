@@ -162,6 +162,8 @@ void Printing(
              << ", \"height\": " << BoxHeight << "},\n"
              << "  \"angle_of_attack_degrees\": " << AttackAngle << ",\n"
              << "  \"wall_model\": \"" << WallModelName() << "\",\n"
+             << "  \"boundaries\": {\"x\": \"" << (PeriodicX ? "periodic" : "open")
+             << "\", \"y\": \"" << (PeriodicY ? "periodic" : "open") << "\"},\n"
              << "  \"freestream\": {\"number_density\": " << NFree
              << ", \"temperature\": " << TFree << ", \"mach\": " << MaFree
              << ", \"gamma\": " << HeatCapacityRatio << ", \"speed\": " << UFree

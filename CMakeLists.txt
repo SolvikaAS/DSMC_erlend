@@ -35,6 +35,9 @@ target_link_libraries(dsmc_core PUBLIC MPI::MPI_CXX)
 add_executable(dsmc src/main.cpp)
 target_link_libraries(dsmc PRIVATE dsmc_core)
 
+add_executable(dsmc_diffuse setups/diffuse.cpp)
+target_link_libraries(dsmc_diffuse PRIVATE dsmc_core)
+
 include(CTest)
 if(BUILD_TESTING)
     add_executable(vibration_tests tests/VibrationTests.cpp)
@@ -58,4 +61,10 @@ if(BUILD_TESTING)
     add_test(NAME boundary_particle_injection_mpi
         COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 4 ${MPIEXEC_PREFLAGS}
                 $<TARGET_FILE:injection_tests> ${MPIEXEC_POSTFLAGS})
+    add_executable(periodic_tests tests/PeriodicTests.cpp)
+    target_link_libraries(periodic_tests PRIVATE dsmc_core)
+    add_test(NAME periodic_boundaries COMMAND periodic_tests)
+    add_test(NAME periodic_boundaries_mpi
+        COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 4 ${MPIEXEC_PREFLAGS}
+                $<TARGET_FILE:periodic_tests> ${MPIEXEC_POSTFLAGS})
 endif()

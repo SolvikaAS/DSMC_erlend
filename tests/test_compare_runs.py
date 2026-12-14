@@ -62,6 +62,12 @@ class ComparisonTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "rotation"):
             check_settings(self.run, molecular)
 
+    def test_boundary_settings_must_match(self):
+        periodic = copy.deepcopy(self.run)
+        periodic["metadata"]["boundaries"] = {"x": "periodic", "y": "open"}
+        with self.assertRaisesRegex(ValueError, "boundaries"):
+            check_settings(self.run, periodic)
+
     def test_cll_case_can_be_compared_and_labelled(self):
         cll = copy.deepcopy(self.run)
         cll["metadata"]["wall_model"] = "cll"

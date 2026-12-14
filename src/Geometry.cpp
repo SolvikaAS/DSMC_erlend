@@ -15,6 +15,8 @@ double Y2 = 20.0;
 double DZ = 0.1;
 int NX = 100;
 int NY = 100;
+bool PeriodicX = false;
+bool PeriodicY = false;
 
 // Axis-aligned rectangular obstacle geometry.
 double BoxX = 0.0;
